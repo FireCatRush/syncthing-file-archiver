@@ -4,6 +4,8 @@
 /out/
 /dist/
 /tools/go/
+/releases/
+/backups/
 /vendor/
 /windows-amd64/
 /linux-amd64/

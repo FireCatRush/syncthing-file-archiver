@@ -9,6 +9,18 @@
 - [默认配置](../deploy/linux/config.example.json)复制到发送程序旁并命名为 `config.json`。保持 `delete_after_upload` 为 `false` 进行首次试传。
 - `docs/validation/` 保留每版的本机验证记录、测试样例摘要、原始程序和部署包的 SHA-256。历史报告中的路径以当时的部署包为准。
 
+## 本地工具与交付物
+
+以下目录由 Git 忽略。新克隆的仓库需要另行准备工具和部署包。
+
+| 仓库内相对路径 | 内容 |
+| --- | --- |
+| `tools/go/` | Windows x64 便携版 Go 1.27.5 |
+| `releases/v1/`、`releases/v2/` | 原始部署压缩包。V2 的 `MonitorPilot-v2-QuickStart.zip` 包含手册及三种平台程序 |
+| `backups/` | Git 离线备份与 SHA-256 校验文件。迁移前的快照单独保存在 `3cb1276/` |
+
+运行中的 Windows 接收端独立放在 `D:\MonitorTransfer\windows-amd64`。归档目录和配对状态只在运行实例中维护。请将重要备份另存到独立介质，清理仓库时避开这些未跟踪目录。
+
 ## 验证改动
 
 项目只用 Go 标准库。导入基线使用 Go 1.27.5，目标为 Windows x64、Linux x64 和 Linux ARM64。单元测试无需启动 Syncthing，测试文件只写到临时目录。Linux 的自动删除测试需要本地文件系统支持读租约。
@@ -29,7 +41,7 @@ PowerShell 可使用[检查脚本](../scripts/check.ps1)运行当前平台单元
 要验证原版 V2，使用 Go 1.27.5 和 `-CheckV2`。没有全局 Go 环境时，用 `-GoExe` 指向便携版编译器。下面路径是本机示例。
 
 ```powershell
-.\scripts\check.ps1 -GoExe 'D:\MonitorPilot\tools\go\bin\go.exe' -CheckV2
+.\scripts\check.ps1 -GoExe '.\tools\go\bin\go.exe' -CheckV2
 ```
 
 `-CheckV2` 对照[原版应用二进制摘要](validation/v2/binaries.sha256)检查结果。新功能可能改变摘要，开发期间执行普通检查即可。复现时关闭 Git 版本信息嵌入，设置 `CGO_ENABLED=0`，编译参数为 `-trimpath -buildvcs=false -ldflags "-s -w"`。
@@ -69,7 +81,8 @@ git commit -m "描述这次变更的目的"
 Git bundle 只包含已提交的文件和引用。未提交的改动、被忽略的运行数据、Go 编译器以及部署压缩包需另行保存。备份是生成时的快照，后续提交后需再次创建。可在仓库根目录用 PowerShell 生成带时间的备份。
 
 ```powershell
-$backup = "../syncthing-file-archiver-$(Get-Date -Format yyyyMMdd-HHmmss).bundle"
+New-Item -ItemType Directory -Path .\backups -Force | Out-Null
+$backup = "./backups/syncthing-file-archiver-$(Get-Date -Format yyyyMMdd-HHmmss).bundle"
 git bundle create $backup --all
 git bundle verify $backup
 ```
