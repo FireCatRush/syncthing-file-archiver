@@ -31,12 +31,13 @@ footer{font-size:14px;color:#426178;padding:6px 2px}
 </style>
 </head>
 <body>
+<p><strong>历史手册，仅用于 V2。</strong> <a href="../../../README.md">返回当前版本</a></p>
 <main>
 <header><small>MonitorPilot　/　V2　·　现场操作手册</small>
 <h1>现场放进 Drop，公司在 Archive 收件</h1>
 <p>一台现场设备 → 一台 Windows 电脑。配对一次，之后两边同时运行就自动传。默认保留现场原件。</p></header>
 <nav><a href="#win">公司电脑</a><a href="#rk">RK3588</a><a href="#wsl">现场 Windows</a><a href="#x64">普通 Linux</a><a href="#pair">首次配对</a><a href="#file">试传与验收</a><a href="#daily">日常使用</a><a href="#clean">自动删除</a><a href="#help">排查</a></nav>
-<section id="packages"><h2>部署包位置</h2><p>这是开发仓库内的手册。使用 <code>MonitorPilot-v2-QuickStart.zip</code> 中的 <code>packages</code> 文件夹取得对应程序。可对照<a href="validation/v2/packages.sha256">原始压缩包摘要</a>核验文件。程序包与运行数据在 Git 仓库外单独存放。</p></section><section id="win">
+<section id="packages"><h2>部署包位置</h2><p>这是开发仓库内的手册。使用 <code>MonitorPilot-v2-QuickStart.zip</code> 中的 <code>packages</code> 文件夹取得对应程序。可对照<a href="../../validation/v2/packages.sha256">原始压缩包摘要</a>核验文件。程序包与运行数据在 Git 仓库外单独存放。</p></section><section id="win">
 <h2><b>01</b> 公司 Windows 电脑收文件</h2>
 <p><strong>已看到 <code>windows-amd64\Start.cmd</code> 就直接双击它。</strong> 先让窗口停在“输入另一端的设备 ID”，再启动现场端。程序上方会显示本机设备 ID 和实际归档目录。</p>
 <table><tr><th>用途</th><th>按本手册解压后的位置</th></tr>
@@ -131,7 +132,7 @@ mv -n 测点01/test.txt.part 测点01/test.txt</pre>
 <tr><td>RETRY 或 HOLD</td><td>查看同目录的 <code>state/activity.log</code>。RETRY 时检查文件占用、磁盘和权限。HOLD 时先停机，保留隐藏的 .monitorpilot-hold-*、原路径及归档，逐一核对后再处理。</td></tr></table>
 <p>单机测试已验证 Windows 接收、WSL2 Ubuntu x64 发送、模拟 ARM64 发送和内网直连。另以 Windows 路径向 WSL2 的 Drop 放入中文子目录下的样例，校验与回执均正常。真实 RK3588、现场 Windows 环境和跨外网中继仍需现场试传。</p>
 </section>
-<footer>MonitorPilot V2 · 单向归档试用版　|　<a href="validation/v2/report.md">测试记录</a>　<a href="validation/v2/packages.sha256">校验清单</a>　<a href="https://docs.syncthing.net/users/relaying.html">中继说明</a>　<a href="https://learn.microsoft.com/zh-cn/windows/wsl/filesystems">微软 WSL 文件操作说明</a></footer>
+<footer>MonitorPilot V2 · 单向归档试用版　|　<a href="../../validation/v2/report.md">测试记录</a>　<a href="../../validation/v2/packages.sha256">校验清单</a>　<a href="https://docs.syncthing.net/users/relaying.html">中继说明</a>　<a href="https://learn.microsoft.com/zh-cn/windows/wsl/filesystems">微软 WSL 文件操作说明</a></footer>
 </main>
 </body>
 </html>

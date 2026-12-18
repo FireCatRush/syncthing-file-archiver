@@ -1,0 +1,272 @@
+package transfer
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"syncthing-file-archiver/internal/localfile"
+)
+
+// IgnoreRules are installed only in a dedicated, application-managed Drop.
+const IgnoreRules = ".*\n(?i)*.part\n(?i)*.tmp\n*~\n"
+const holdPrefix = ".sfa-hold-"
+
+func ignored(s string) bool {
+	lower := strings.ToLower(s)
+	return strings.HasPrefix(s, ".") || strings.HasSuffix(lower, ".part") || strings.HasSuffix(lower, ".tmp") || strings.HasSuffix(s, "~")
+}
+
+func checkName(name string) (string, error) {
+	if name == "." || !fs.ValidPath(name) || len(name) > 8000 || strings.ContainsAny(name, "\\:*?\"<>|") || !utf8.ValidString(name) {
+		return "", fmt.Errorf("不兼容的相对路径 %q", name)
+	}
+	for _, s := range strings.Split(name, "/") {
+		base, _, _ := strings.Cut(strings.ToUpper(s), ".")
+		base = strings.TrimRight(base, " ")
+		reserved := base == "CON" || base == "PRN" || base == "AUX" || base == "NUL" || base == "CONIN$" || base == "CONOUT$" ||
+			(len(base) == 4 && (strings.HasPrefix(base, "COM") || strings.HasPrefix(base, "LPT")) && base[3] >= '1' && base[3] <= '9')
+		if ignored(s) || strings.HasSuffix(s, ".") || strings.HasSuffix(s, " ") || len([]rune(s)) > 235 || reserved {
+			return "", fmt.Errorf("不兼容的路径段 %q", s)
+		}
+		for _, r := range s {
+			if r < 32 {
+				return "", errors.New("文件名含控制字符")
+			}
+		}
+	}
+	return filepath.Localize(name)
+}
+
+type Sender struct {
+	*Channel
+	root      *os.Root
+	epoch     string
+	last      map[string]string
+	completed map[string]string
+	run       context.Context // reconciliation and cleanup run on the same worker
+}
+
+func (q *Channel) NewSender(source, epoch string) (*Sender, error) {
+	root, err := os.OpenRoot(source)
+	if err != nil {
+		return nil, err
+	}
+	s := &Sender{Channel: q, root: root, last: map[string]string{}, completed: map[string]string{}}
+	s.SetEpoch(epoch)
+	return s, nil
+}
+func (s *Sender) Close() error { return s.root.Close() }
+
+// Changing the cleanup policy never authorises a delivery from an earlier period.
+func (s *Sender) SetEpoch(epoch string) {
+	s.epoch = ""
+	if epoch != "" {
+		s.epoch = Hash(epoch)
+	}
+}
+
+// Probe exercises the normal data, request and receipt paths with no user data.
+func (s *Sender) Probe() (string, error) {
+	name := "SFA-test-" + Token()[:12] + ".txt"
+	f, err := s.root.OpenFile(name+".part", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return "", err
+	}
+	defer s.root.Remove(name + ".part")
+	_, e := fmt.Fprintln(f, "Syncthing File Archiver", time.Now().UTC().Format(time.RFC3339))
+	if err = f.Close(); err != nil {
+		return "", err
+	}
+	if e != nil {
+		return "", e
+	}
+	return name, s.root.Rename(name+".part", name)
+}
+
+// Reconcile is driven by Syncthing index events, with a periodic recovery pass.
+// The client stores small requests only. The producer keeps each immutable
+// file under a unique name until the server acknowledges its archive.
+func (s *Sender) Reconcile(ctx context.Context) (pending int, again bool) {
+	s.run = ctx
+	defer func() { s.run = nil }()
+	next := map[string]string{}
+	present := map[string]bool{}
+	incomplete := false
+	err := fs.WalkDir(s.root.FS(), ".", func(name string, d fs.DirEntry, e error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if e != nil {
+			incomplete = true
+			s.retry(name, e)
+			again = true
+			return nil
+		}
+		if name == "." {
+			return nil
+		}
+		if strings.HasPrefix(d.Name(), holdPrefix) {
+			s.emit("HOLD", "", name, 0, "上次清理未完成，请核对原件与归档")
+		}
+		if ignored(d.Name()) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() || !d.Type().IsRegular() {
+			return nil
+		}
+		key := requestKey(name)
+		present[key] = true
+		st, e := d.Info()
+		if e != nil {
+			incomplete = true
+			s.retry(name, e)
+			again = true
+			return nil
+		}
+		if !st.Mode().IsRegular() {
+			return nil
+		}
+		mark := stamp(st)
+		next[name] = mark
+		if s.last[name] != mark || time.Since(st.ModTime()) < 3*time.Second {
+			again = true
+			pending++
+			return nil
+		}
+		if s.completed[key] == mark {
+			return nil
+		}
+		done, e := s.process(name, key, mark)
+		if e != nil {
+			s.retry(name, e)
+			again = true
+		}
+		if done {
+			s.completed[key] = mark
+		} else {
+			pending++
+		}
+		return nil
+	})
+	if err != nil {
+		if ctx.Err() == nil {
+			s.retry("", err)
+		}
+		return pending, true
+	}
+	s.last = next
+	if incomplete {
+		return pending, true
+	}
+	for key := range s.completed {
+		if !present[key] {
+			delete(s.completed, key)
+		}
+	}
+	existing, err := keys(s.Requests, ".json")
+	if err != nil {
+		s.retry("", err)
+		return pending, true
+	}
+	for _, key := range existing {
+		if present[key] {
+			continue
+		}
+		h, id, e := s.readRequest(key)
+		if e != nil {
+			s.retry("", e)
+			continue
+		}
+		if !s.confirmed(key, id) {
+			s.emit("MISSING", id, h.File, h.Size, "确认前原件已消失，无法补传，请核对现场数据")
+		}
+		if e = os.Remove(s.requestPath(key)); e != nil {
+			s.retry(h.File, e)
+			again = true
+		}
+	}
+	return pending, again
+}
+
+func (s *Sender) process(name, key, mark string) (bool, error) {
+	local, e := checkName(name)
+	if e != nil {
+		return false, e
+	}
+	src, e := s.root.Open(local)
+	if e != nil {
+		return false, e
+	}
+	defer src.Close()
+	st, e := src.Stat()
+	if e != nil {
+		return false, e
+	}
+	if !st.Mode().IsRegular() || stamp(st) != mark {
+		return false, errors.New("文件正在改变")
+	}
+	identity, e := fileIdentity(src, st)
+	if e != nil {
+		return false, e
+	}
+	h, id, e := s.readRequest(key)
+	if e != nil && !errors.Is(e, os.ErrNotExist) {
+		return false, e
+	}
+	if e == nil && h.Stamp == Hash(identity) && h.Size == st.Size() {
+		src.Close()
+		if !s.confirmed(key, id) {
+			return false, nil
+		}
+		return s.complete(h, id)
+	}
+	hash, e := digest(io.LimitReader(src, st.Size()+1))
+	if e != nil {
+		return false, e
+	}
+	after, e := s.root.Lstat(local)
+	if e != nil {
+		return false, e
+	}
+	if !os.SameFile(st, after) || stamp(after) != mark || !after.Mode().IsRegular() {
+		return false, errors.New("读取期间文件发生变化")
+	}
+	h = Request{Version: 1, File: name, Size: st.Size(), SHA256: hash, Stamp: Hash(identity), Nonce: Token(), Epoch: s.epoch}
+	id, e = s.writeRequest(h)
+	if e == nil {
+		s.emit("QUEUED", id, name, h.Size, "已登记，等待服务端归档")
+	}
+	return false, e
+}
+
+// Create a local ignore file before the first scan. Never replace user rules.
+func PrepareDrop(dir string) error {
+	path := filepath.Join(dir, ".stignore")
+	data, err := readSmall(path, 65536)
+	if err == nil {
+		if strings.ReplaceAll(string(data), "\r\n", "\n") != IgnoreRules {
+			return errors.New("该目录已有其他 .stignore 规则，请换用独立的成品目录")
+		}
+		return nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if _, err = os.Lstat(filepath.Join(dir, ".stfolder")); err == nil {
+		return errors.New("该目录已经由其他 Syncthing 实例管理")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return localfile.Write(path, []byte(IgnoreRules))
+}

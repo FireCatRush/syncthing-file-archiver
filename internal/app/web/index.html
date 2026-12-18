@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>文件回传与归档</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="copyIcon" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16H4a1 1 0 0 1-1-1V5a2 2 0 0 1 2-2h10a1 1 0 0 1 1 1v1"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+  <symbol id="folder" viewBox="0 0 24 24"><path d="M3 18V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm0-7h18"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+  <symbol id="screen" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3M8 20h8"/></symbol>
+  <symbol id="fileIcon" viewBox="0 0 24 24"><path d="M6 3h8l5 5v13H6Zm8 0v6h5M9 13h6m-6 4h4"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+</svg>
+<header><div class="wrap row">
+  <div class="brand"><img src="/mark.svg" alt="" width="36" height="36">Syncthing File Archiver <span class="tag" id="role"></span></div>
+  <div class="row gap" id="tools" hidden>
+    <span id="engine" class="badge"></span>
+    <button class="quiet" id="settingsBtn">更多操作 <span aria-hidden="true">⌄</span></button>
+  </div>
+</div></header>
+<main class="wrap">
+  <div id="offline" class="alert" role="status">正在读取本机状态…</div>
+  <div id="notice" class="alert" role="alert" hidden></div>
+
+  <section id="setup" hidden>
+    <div class="intro">
+      <p class="overline" id="introRole"></p>
+      <h1 id="introTitle"></h1>
+      <p id="introDesc" class="subtitle"></p>
+    </div>
+    <div class="pairgrid">
+      <form id="serverSetup" class="card" hidden>
+        <h2>选择连接方式</h2>
+        <label class="option">
+          <input type="radio" name="mode" value="relay" required>
+          <span><b>跨网回传</b><small>使用 Syncthing 公共发现和加密中继。两端需允许访问外网，请先确认公司许可。</small></span>
+        </label>
+        <label class="option">
+          <input type="radio" name="mode" value="direct">
+          <span><b>内网或 VPN 直连</b><small>客户端已能访问本机内网地址。不使用公共发现或中继。</small></span>
+        </label>
+        <label id="directField" hidden>服务端内网 IPv4 和端口
+          <input id="address" type="text" autocomplete="off" placeholder="例如 192.168.1.20:22000">
+          <small>填写本机可监听、客户端可访问的地址。仅本机测试可填 127.0.0.1:22000。</small>
+        </label>
+        <button class="primary wide" type="submit">生成配对信息 <svg><use href="#arrow"/></svg></button>
+      </form>
+      <form id="clientSetup" class="card" hidden>
+        <h2>连接服务端</h2>
+        <label>服务端配对信息
+          <textarea id="inviteInput" required placeholder="粘贴服务端复制的 SFA3/… 配对信息" rows="3" spellcheck="false"></textarea>
+        </label>
+        <p id="inviteHint" class="hint">仅接受可信服务端发来的配对信息。</p>
+        <details><summary>更改发送目录</summary>
+          <label>专用成品目录的绝对路径
+          <input id="source" type="text" placeholder="留空使用程序旁的 Drop">
+          <small>包含已有文件和子目录。请选择独立的成品目录，不要选择整个磁盘或个人目录。</small></label>
+        </details>
+        <button type="submit" class="primary wide">确认并连接 <svg><use href="#arrow"/></svg></button>
+      </form>
+      <aside class="steps card">
+        <h2>首次使用</h2>
+        <ol id="steps"></ol>
+        <div class="pathnote"><b id="folderLabel"></b><code id="defaultPath"></code></div>
+      </aside>
+    </div>
+  </section>
+
+  <section id="dashboard" hidden>
+    <div class="row headline">
+      <div><p id="network" class="overline"></p><h1 id="title"></h1></div>
+      <button class="primary" id="mainBtn"></button>
+    </div>
+    <div class="metrics card">
+      <section><span id="connectedLabel"></span><strong id="connected"></strong><small id="connectionHint"></small></section>
+      <section><span id="pendingLabel"></span><strong id="pending"></strong><small id="pendingHint"></small></section>
+      <section><span id="diskLabel"></span><strong id="free"></strong><progress id="disk" max="100" aria-label="磁盘使用率"></progress><small id="diskTotal"></small></section>
+    </div>
+    <section class="card panel">
+      <div class="row"><h2 id="infoTitle"></h2>
+        <button id="copyBtn" class="plain"><svg><use href="#copyIcon"/></svg><span id="copyText"></span></button>
+      </div>
+      <div class="keyline"><code id="pairValue"></code></div>
+      <p class="hint" id="pairHelp"></p>
+      <div class="row location"><div><small id="pathLabel"></small><code id="path"></code></div>
+        <button id="openBtn" class="plain"><svg><use href="#folder"/></svg>打开目录</button>
+      </div>
+    </section>
+    <section class="card panel">
+      <div class="row"><h2 id="peerTitle"></h2><small id="peerHint"></small></div>
+      <div id="devices"></div>
+    </section>
+    <section id="cleanupPanel" class="card panel row" hidden>
+      <div><h2>归档后删除原件 <span class="tag" id="cleanupState"></span></h2><p class="hint" id="cleanupHelp"></p></div>
+      <button id="cleanupBtn" class="plain"></button>
+    </section>
+    <section class="card panel">
+      <div class="row"><h2>最近记录</h2><small>本机时间 · 自动刷新</small></div>
+      <div id="activity"></div>
+    </section>
+  </section>
+  <footer><span id="versions"></span><span>仅本机访问 · 关闭网页后继续运行</span></footer>
+</main>
+
+<dialog id="modal" aria-labelledby="modalTitle">
+  <div class="row"><h2 id="modalTitle"></h2><button id="closeBtn" class="quiet" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+  <form id="addForm" hidden>
+    <p>每台客户端对应独立的归档目录。请和现场人员核对完整 ID。</p>
+    <label>设备名称<input id="deviceName" required maxlength="40" autocomplete="off" placeholder="例如 东门监测站"></label>
+    <label>客户端设备 ID<textarea id="deviceID" required rows="3" placeholder="粘贴现场客户端显示的本机设备 ID" spellcheck="false"></textarea></label>
+    <button type="submit" class="primary wide">确认添加</button>
+  </form>
+  <form id="deleteForm" hidden>
+    <p>开启后，新登记的文件在服务端校验归档、客户端收到回执并复核原件后，将从现场磁盘永久删除。</p>
+    <p>请确认已检查服务端归档，采集程序使用唯一文件名，成品不会被覆盖或提前清理。</p>
+    <label>输入 DELETE 确认<input id="confirm" autocomplete="off" required pattern="DELETE" placeholder="DELETE"></label>
+    <button type="submit" class="danger wide">开启自动清理</button>
+  </form>
+  <div id="settings" hidden>
+    <p>高级同步详情由 Syncthing 官方面板提供。设备与文件夹请在本页管理。</p>
+    <button id="officialBtn" class="plain wide">查看 Syncthing 官方面板登录信息</button>
+    <button id="restartBtn" class="plain wide">重新连接所有设备</button>
+    <button id="stopBtn" class="quiet red wide">停止本机程序</button>
+  </div>
+  <div id="official" hidden>
+    <p>只在本机登录。此密码将在应用下次启动时更换，请勿转发或截图。</p>
+    <label>用户名<input readonly value="sfa"></label>
+    <label>本次密码<input readonly type="password" id="officialPassword"></label>
+    <div class="row"><button class="plain" id="copyPassword">复制密码</button><a class="primary" target="_blank" rel="noopener noreferrer" id="officialLink">打开官方面板 ↗</a></div>
+    <p class="hint">适合查看同步详情与错误。在此修改托管配置可能影响归档，重启后会被覆盖。</p>
+  </div>
+  <div id="confirmPanel" hidden><p id="confirmText"></p><button class="primary wide" id="confirmBtn"></button></div>
+  <p id="modalError" role="alert" class="red" hidden></p>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>

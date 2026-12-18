@@ -37,6 +37,15 @@ sent/
 .stfolder/
 .stversions/
 .monitorpilot-hold-*/
+.sfa-hold-*/
+.sfa-*/
+.partial-*
+.writing-*
+.stignore
+session.json
+profile.json
+*.log.1
+node_modules/
 *.pkt
 *.done
 *.ok

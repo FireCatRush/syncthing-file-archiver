@@ -1,0 +1,22 @@
+{
+  "version": "2.2.0",
+  "source": "https://github.com/syncthing/syncthing/releases/download/v2.2.0/syncthing-source-v2.2.0.tar.gz",
+  "sourceSHA256": "52c5d17cb293e491485f284f4148cb9d0379c68c087179d350ee7bbb993b5540",
+  "platforms": {
+    "windows-amd64": {
+      "filename": "syncthing-windows-amd64-v2.2.0.zip",
+      "sha256": "b1d231de3656f3f0160f0cac88c6652da8e568827971a7b418b2c07de3184315",
+      "binarySHA256": "e844a794eb7698dd2b9e315117cb3bdf90f79bdd8126badb77d6dd0e1a047ce8"
+    },
+    "linux-amd64": {
+      "filename": "syncthing-linux-amd64-v2.2.0.tar.gz",
+      "sha256": "7482a95771c7ac7adf1b59dd1c471ca11ab54387c35557a209d09a7b363dcda4",
+      "binarySHA256": "84d811382ba052f7cd124ef87a5350f3f4e245e3e862e695bc80bbb27db2e2eb"
+    },
+    "linux-arm64": {
+      "filename": "syncthing-linux-arm64-v2.2.0.tar.gz",
+      "sha256": "b318c3e4952685cc339587a5039a704e5f6c74fe39dd734b5623306f83ae4a36",
+      "binarySHA256": "08c65f99147646bf0938b9092216b4624cba4b5d85c35adfc8263728e24d5d77"
+    }
+  }
+}

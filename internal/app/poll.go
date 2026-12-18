@@ -1,0 +1,145 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"syncthing-file-archiver/internal/transport"
+)
+
+func (a *App) monitor() {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		a.poll()
+		select {
+		case <-a.ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (a *App) ensure() {
+	if a.p.Mode == "" || a.ctx.Err() != nil {
+		return
+	}
+	if a.engine != nil && (a.engine.Exited() || a.failures >= 4) {
+		a.disconnect()
+		a.phase("error", "本机 Syncthing 意外停止或没有响应，正在尝试恢复")
+		a.retryAt = time.Now().Add(5 * time.Second)
+	}
+	if a.engine == nil && !time.Now().Before(a.retryAt) {
+		if err := prepare(a.p); err != nil {
+			a.failed(err)
+			return
+		}
+		if err := a.syncWorkers(a.p); err != nil {
+			a.failed(err)
+			return
+		}
+		_ = a.start()
+	}
+}
+func (a *App) failed(err error) {
+	a.phase("error", err.Error())
+	a.retryAt = time.Now().Add(30 * time.Second)
+}
+
+func (a *App) poll() {
+	a.op.Lock()
+	a.ensure()
+	e, p, rev := a.engine, a.p, a.revision
+	a.op.Unlock()
+	if e == nil || a.ctx.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
+	defer cancel()
+	free, total, _ := transport.Disk(folderFor(p))
+	status, err := e.Status(ctx)
+	var conns map[string]transport.Connection
+	if err == nil {
+		conns, err = e.Connections(ctx)
+	}
+	if err != nil {
+		a.op.Lock()
+		defer a.op.Unlock()
+		if rev == a.revision {
+			a.failures++
+			a.phase("error", err.Error())
+		}
+		return
+	}
+	relay := false
+	notice := ""
+	for _, s := range status.Listeners {
+		for _, addr := range s.WAN {
+			if strings.HasPrefix(addr, "relay://") {
+				relay = true
+			}
+		}
+		if s.Error != "" {
+			notice = "传输监听异常，请检查网络、地址和端口。" + s.Error
+		}
+	}
+	if p.Mode == "relay" && notice == "" && len(status.Discovery) > 0 {
+		failed := 0
+		for _, s := range status.Discovery {
+			if s.Error != "" {
+				failed++
+			}
+		}
+		if failed == len(status.Discovery) {
+			notice = "公共发现服务暂不可用，请检查外网访问和系统时间"
+		}
+	}
+	links := p.Links()
+	observations := make([]DeviceState, len(links))
+	for i, l := range links {
+		if l.Paused {
+			observations[i].State = "paused"
+			continue
+		}
+		c := conns[l.ID]
+		d := &observations[i]
+		d.Connected = c.Connected
+		if d.Connected {
+			d.Connection = c.Type
+			if v, err := e.Completion(ctx, l, p.Role); err == nil {
+				d.Progress = &v
+			}
+		}
+		for _, kind := range []string{"data", "requests", "receipts"} {
+			v, err := e.FolderStatus(ctx, l.Folder(kind))
+			if err != nil {
+				d.Error = err.Error()
+				break
+			}
+			if kind == "data" {
+				d.State = v.State
+			}
+			if v.Invalid != "" || v.Errors+v.PullErrors > 0 || v.State == "error" {
+				d.Error = fmt.Sprintf("%s 同步异常，请打开官方面板查看。%s", kind, v.Invalid)
+				break
+			}
+		}
+	}
+	a.op.Lock()
+	defer a.op.Unlock()
+	if rev != a.revision {
+		return
+	}
+	a.failures = 0
+	a.phase("ready", notice)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.view.Relay = relay
+	a.view.Free, a.view.Total = free, total
+	for i, d := range observations {
+		old := &a.view.Devices[i]
+		old.Connected, old.Connection, old.Progress, old.State, old.Error = d.Connected, d.Connection, d.Progress, d.State, d.Error
+	}
+}

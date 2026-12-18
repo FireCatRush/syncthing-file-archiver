@@ -1,0 +1,279 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"strings"
+	"sync"
+	"time"
+
+	archiver "syncthing-file-archiver"
+	"syncthing-file-archiver/internal/localfile"
+	"syncthing-file-archiver/internal/profile"
+	"syncthing-file-archiver/internal/transfer"
+	"syncthing-file-archiver/internal/transport"
+)
+
+var Version = archiver.Version
+var Commit = "dev"
+
+type App struct {
+	ctx               context.Context
+	cancel            context.CancelFunc
+	identity          *transport.Identity
+	journal, translog *localfile.Log
+
+	op        sync.Mutex // serializes configuration and child lifecycle
+	p         profile.Profile
+	engine    *transport.Engine
+	stopWatch context.CancelFunc
+	workers   map[string]*worker
+	retryAt   time.Time
+	failures  int
+	revision  uint64
+
+	mu   sync.RWMutex // readers of the dashboard never wait on a network operation
+	view Snapshot
+}
+
+func (a *App) start() error {
+	a.revision++
+	a.phase("starting", "")
+	e, err := a.identity.Start(a.ctx, a.p, a.translog)
+	if err != nil {
+		a.phase("error", err.Error())
+		a.retryAt = time.Now().Add(30 * time.Second)
+		return err
+	}
+	a.engine = e
+	a.failures = 0
+	ctx, cancel := context.WithCancel(a.ctx)
+	a.stopWatch = cancel
+	a.phase("ready", "")
+	go e.Watch(ctx, func(folder string) {
+		a.op.Lock()
+		defer a.op.Unlock()
+		if ctx.Err() != nil {
+			return
+		}
+		for _, w := range a.workers {
+			if folder == "" || strings.HasPrefix(folder, "sfa3-"+w.link.Key+"-") {
+				w.wake()
+			}
+		}
+	})
+	return nil
+}
+
+func (a *App) disconnect() {
+	a.revision++
+	if a.engine != nil {
+		a.stopWatch()
+		a.engine.Stop()
+		a.engine = nil
+	}
+}
+func (a *App) close() {
+	a.cancel()
+	a.op.Lock()
+	defer a.op.Unlock()
+	a.stopWorkers()
+	a.disconnect()
+	a.journal.Close()
+	a.translog.Close()
+}
+
+// A saved profile is the source of truth across crashes. An online server
+// changes its shares in one Syncthing API call without restarting other peers.
+func (a *App) configure(p profile.Profile) error {
+	if err := prepare(p); err != nil {
+		return err
+	}
+	initial := a.p.Mode == ""
+	if initial && p.Role == profile.Server && p.Mode == "direct" {
+		ln, err := net.Listen("tcp4", p.Address)
+		if err != nil {
+			return fmt.Errorf("无法监听 %s，请用本机的内网 IP 和空闲端口", p.Address)
+		}
+		ln.Close()
+	}
+	changeCleanup := p.Epoch != a.p.Epoch
+	if changeCleanup {
+		a.stopWorkers()
+	}
+	if err := p.Save(); err != nil {
+		if changeCleanup {
+			return errors.Join(err, a.syncWorkers(a.p))
+		}
+		return err
+	}
+	a.p = p
+	a.revision++
+	a.refresh(p)
+	if err := a.syncWorkers(p); err != nil {
+		a.disconnect()
+		a.phase("error", err.Error())
+		a.retryAt = time.Now().Add(30 * time.Second)
+		return err
+	}
+	if a.engine == nil || a.engine.Exited() {
+		a.disconnect()
+		return a.start()
+	}
+	if p.Role == profile.Server {
+		if err := a.engine.Apply(a.ctx, p); err != nil {
+			// Never leave a newly paused peer connected on a rejected edit.
+			fmt.Println("配置热更新失败，将从已保存的配置重新加载", err)
+			a.disconnect()
+			return a.start()
+		}
+	}
+	return nil
+}
+
+type Action struct {
+	Kind    string `json:"kind"`
+	ID      string `json:"id,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Mode    string `json:"mode,omitempty"`
+	Address string `json:"address,omitempty"`
+	Invite  string `json:"invite,omitempty"`
+	Source  string `json:"source,omitempty"`
+	Enable  bool   `json:"enable,omitempty"`
+	Confirm string `json:"confirm,omitempty"`
+}
+type Result struct {
+	Message  string `json:"message,omitempty"`
+	URL      string `json:"url,omitempty"`
+	User     string `json:"user,omitempty"`
+	Password string `json:"password,omitempty"`
+}
+
+func message(s string) Result { return Result{Message: s} }
+
+func (a *App) act(cmd Action) (Result, error) {
+	a.op.Lock()
+	defer a.op.Unlock()
+	if a.ctx.Err() != nil {
+		return Result{}, errors.New("应用正在退出")
+	}
+	p := a.p
+	p.Devices = append([]profile.Device(nil), p.Devices...)
+	server := p.Role == profile.Server
+	empty := p.Mode == ""
+	switch cmd.Kind {
+	case "configure":
+		if !server || !empty {
+			break
+		}
+		p.Mode = cmd.Mode
+		p.Address = strings.TrimSpace(cmd.Address)
+		return message("已建立服务端，请复制配对信息"), a.configure(p)
+	case "join":
+		if server || !empty {
+			break
+		}
+		mode, addr, id, err := profile.ParseInvitation(cmd.Invite)
+		if err != nil {
+			return Result{}, err
+		}
+		dir, err := profile.SourceDir(cmd.Source)
+		if err != nil {
+			return Result{}, err
+		}
+		p.Mode, p.Address, p.Source = mode, addr, dir
+		p.Devices = []profile.Device{{ID: id, Name: "服务端"}}
+		return message("请将本机设备 ID 交给服务端添加"), a.configure(p)
+	case "add":
+		if !server || empty {
+			break
+		}
+		id, err := profile.NormalizeID(cmd.ID)
+		if err != nil {
+			return Result{}, err
+		}
+		p.Devices = append(p.Devices, profile.Device{ID: id, Name: strings.TrimSpace(cmd.Name)})
+		return message("已添加设备，正在等待连接"), a.configure(p)
+	case "pause", "resume":
+		if !server || empty {
+			break
+		}
+		for i, d := range p.Devices {
+			if d.ID == cmd.ID {
+				p.Devices[i].Paused = cmd.Kind == "pause"
+				return message("已更新设备状态"), a.configure(p)
+			}
+		}
+		return Result{}, errors.New("设备不存在")
+	case "probe":
+		if server || empty {
+			break
+		}
+		w := a.workers[p.Devices[0].ID]
+		if w == nil {
+			return Result{}, errors.New("发送目录尚未就绪")
+		}
+		name, err := w.agent.(*transfer.Sender).Probe()
+		if err != nil {
+			return Result{}, err
+		}
+		w.wake()
+		return message("已创建 " + name + "，请等待归档回执"), nil
+	case "cleanup":
+		if server || empty {
+			break
+		}
+		if cmd.Enable == (p.Epoch != "") {
+			return message("清理设置未改变"), nil
+		}
+		if cmd.Enable {
+			if !a.Snapshot().HasReceipt {
+				return Result{}, errors.New("请先发送测试文件并等到归档回执")
+			}
+			if cmd.Confirm != "DELETE" {
+				return Result{}, errors.New("启用后会删除本机原件，请输入 DELETE 确认")
+			}
+			p.Epoch = transfer.Token()
+			return message("仅本次开启后新登记的文件会在收到有效回执后清理"), a.configure(p)
+		}
+		p.Epoch = ""
+		return message("已关闭自动清理，保留现场原件"), a.configure(p)
+	case "open":
+		if empty {
+			break
+		}
+		path := folderFor(p)
+		if cmd.ID != "" {
+			path = ""
+			for _, l := range p.Links() {
+				if l.ID == cmd.ID {
+					path = l.Path
+				}
+			}
+			if path == "" {
+				return Result{}, errors.New("设备不存在")
+			}
+		}
+		return Result{}, transport.OpenLocal(path)
+	case "official":
+		if a.engine == nil || a.engine.Exited() {
+			return Result{}, errors.New("Syncthing 尚未运行")
+		}
+		return Result{URL: a.engine.URL, User: "sfa", Password: a.engine.Password}, nil
+	case "reconnect":
+		if empty {
+			break
+		}
+		if err := prepare(p); err != nil {
+			return Result{}, err
+		}
+		if err := a.syncWorkers(p); err != nil {
+			return Result{}, err
+		}
+		a.disconnect()
+		return message("已重新启动本机 Syncthing"), a.start()
+	}
+	return Result{}, errors.New("当前角色或配置状态不支持这项操作")
+}

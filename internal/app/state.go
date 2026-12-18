@@ -1,0 +1,213 @@
+// Package app provides one local owner for the dashboard, CLI, child process
+// and per-device archive workers. Browser and CLI share the same actions.
+package app
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"time"
+
+	"syncthing-file-archiver/internal/profile"
+	"syncthing-file-archiver/internal/transfer"
+	"syncthing-file-archiver/internal/transport"
+	"syncthing-file-archiver/internal/upstream"
+)
+
+type Activity struct {
+	transfer.Event
+	Device string `json:"device"`
+}
+type DeviceState struct {
+	profile.Device
+	Path       string              `json:"path"`
+	Connected  bool                `json:"connected"`
+	Connection string              `json:"connection"`
+	Progress   *transport.Progress `json:"progress,omitempty"`
+	Pending    int                 `json:"pending"`
+	State      string              `json:"state"`
+	Error      string              `json:"error,omitempty"`
+	Last       *Activity           `json:"last,omitempty"`
+}
+type Snapshot struct {
+	Version    string        `json:"version"`
+	Syncthing  string        `json:"syncthing"`
+	Role       profile.Role  `json:"role"`
+	ID         string        `json:"id"`
+	Mode       string        `json:"mode"`
+	Address    string        `json:"address"`
+	Invite     string        `json:"invite"`
+	Path       string        `json:"path"`
+	Engine     string        `json:"engine"`
+	Error      string        `json:"error,omitempty"`
+	Relay      bool          `json:"relay"`
+	Cleanup    bool          `json:"cleanup"`
+	HasReceipt bool          `json:"hasReceipt"`
+	Free       uint64        `json:"free"`
+	Total      uint64        `json:"total"`
+	Devices    []DeviceState `json:"devices"`
+	Activity   []Activity    `json:"activity"`
+}
+
+func (a *App) Snapshot() Snapshot {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	v := a.view
+	v.Devices = append([]DeviceState{}, v.Devices...)
+	v.Activity = append([]Activity{}, v.Activity...)
+	return v
+}
+func (a *App) refresh(p profile.Profile) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	v := &a.view
+	v.Version = Version
+	v.Syncthing = upstream.Locked.Version
+	v.ID = p.Self
+	v.Role = p.Role
+	v.Mode = p.Mode
+	v.Address = p.Address
+	v.Invite = p.Invitation()
+	v.Cleanup = p.Epoch != ""
+	v.Path = folderFor(p)
+	prev := map[string]DeviceState{}
+	for _, d := range v.Devices {
+		prev[d.ID] = d
+	}
+	v.Devices = []DeviceState{}
+	for _, l := range p.Links() {
+		d := prev[l.ID]
+		d.Device = l.Device
+		d.Path = l.Path
+		if d.Paused {
+			d.Connected = false
+			d.Progress = nil
+			d.State = "paused"
+		}
+		for j := range v.Activity {
+			if v.Activity[j].Device == l.Name {
+				last := v.Activity[j]
+				d.Last = &last
+				break
+			}
+		}
+		v.Devices = append(v.Devices, d)
+	}
+}
+func (a *App) phase(state, msg string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.view.Engine != state || a.view.Error != msg {
+		if msg != "" {
+			fmt.Println("提示", msg)
+		}
+	}
+	a.view.Engine = state
+	a.view.Error = msg
+	if state != "ready" {
+		a.view.Relay = false
+		for i := range a.view.Devices {
+			a.view.Devices[i].Connected = false
+			a.view.Devices[i].Progress = nil
+		}
+	}
+}
+func (a *App) pending(id string, n int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i, d := range a.view.Devices {
+		if d.ID == id {
+			a.view.Devices[i].Pending = n
+		}
+	}
+}
+func (a *App) event(d profile.Device, e transfer.Event) {
+	item := Activity{e, d.Name}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if item.ID != "" {
+		for _, previous := range a.view.Activity {
+			if previous.Stage == item.Stage && previous.ID == item.ID && previous.Device == d.Name {
+				return
+			}
+		}
+	}
+	a.record(item)
+	for i, entry := range a.view.Devices {
+		if entry.ID == d.ID {
+			a.view.Devices[i].Last = &item
+		}
+	}
+	data, _ := json.Marshal(item)
+	if _, err := a.journal.Write(append(data, '\n')); err != nil {
+		fmt.Println("日志写入失败", err)
+	}
+	fmt.Printf("%s %-9s [%s] %q %s\n", e.Time.Format("15:04:05"), e.Stage, d.Name, e.File, e.Detail)
+}
+func (a *App) record(item Activity) {
+	if item.Stage == "ACK" {
+		a.view.HasReceipt = true
+	}
+	a.view.Activity = append([]Activity{item}, a.view.Activity...)
+	if len(a.view.Activity) > 32 {
+		a.view.Activity = a.view.Activity[:32]
+	}
+}
+func (a *App) history() {
+	f, err := os.Open("state/activity.log")
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		var e Activity
+		if json.Unmarshal(scanner.Bytes(), &e) == nil && e.Stage != "" {
+			a.record(e)
+		}
+	}
+}
+func printStatus(v Snapshot) {
+	fmt.Printf("SFA %s · %s · %s\n设备 ID  %s\n目录  %s\n", v.Version, v.Role, v.Mode, v.ID, v.Path)
+	if v.Invite != "" {
+		fmt.Println("发给客户端 ", v.Invite)
+	}
+	fmt.Println("本机状态 ", map[string]string{"setup": "等待设置", "starting": "启动中", "ready": "运行中", "error": "异常"}[v.Engine])
+	if v.Role == profile.Client {
+		if v.Cleanup {
+			fmt.Println("清理  已开启，仅本次开启后登记并收到有效回执的原件会被删除")
+		} else {
+			fmt.Println("清理  关闭，保留原件")
+		}
+	}
+	if v.Error != "" {
+		fmt.Println("提示 ", v.Error)
+	}
+	if v.Relay {
+		fmt.Println("中继服务已连接，以下为各设备的实际连接状态")
+	}
+	for _, d := range v.Devices {
+		label := "等待连接"
+		if d.Connected {
+			label = "已连接 " + d.Connection
+		}
+		if d.Paused {
+			label = "已暂停"
+		}
+		fmt.Printf("%s  %s  待确认 %d", d.Name, label, d.Pending)
+		if d.Progress != nil && d.Connected {
+			fmt.Printf("  同步 %.1f%%", d.Progress.Completion)
+		}
+		if d.Error != "" {
+			fmt.Printf("  %s", d.Error)
+		}
+		fmt.Println()
+	}
+	if v.Total > 0 {
+		fmt.Printf("磁盘可用 %.1f GiB\n", float64(v.Free)/(1<<30))
+	}
+	for _, e := range v.Activity[:min(4, len(v.Activity))] {
+		fmt.Printf("%s %s [%s] %q\n", e.Time.Local().Format(time.DateTime), e.Stage, e.Device, e.File)
+	}
+}
