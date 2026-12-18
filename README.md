@@ -1,49 +1,71 @@
-# syncthing-file-archiver
+# Syncthing File Archiver
 
-将现场 Linux 设备上的成品文件通过 Syncthing 单向投递到 Windows。接收端校验内容，按相对路径归档，再向发送端返回回执。现场删除文件不会同步删除归档。
+把多台现场设备的成品文件回传到一台 Windows 电脑。服务端按设备独立归档，客户端可在收到有效回执并复核原件后，**逐份释放磁盘空间**。
 
-**当前试用版为 MonitorPilot V2。** Go 模块沿用 `monitorpilot`。这是独立的文件投递工具，使用 Syncthing 2.2.0 传输队列与回执。
+适用于监测站、工控机和 RK3588 等设备。V3 由原版 Syncthing 直接监听专用目录，现场无需再为同一份文件保留整份投递副本。自研部分负责部署、设备配对、归档与安全清理。
 
-[操作手册](docs/usage.html) · [部署步骤](docs/deployment.md) · [V2 测试记录](docs/validation/v2/report.md) · [开发、验证与 Git 恢复](docs/development.md)
+**当前为 v3.0.0-rc.1 候选版** · [版本说明](docs/releases/v3.0.0-rc.1.md) · [本机验证](docs/validation/v3/report.md) · [从 V2 迁移](docs/migration.md)
 
-## 现场使用
+## 选哪个包
 
-| 角色 | 平台 | 程序 | 默认目录 |
+先选接收文件的[服务端](docs/server/README.md)，再为每台现场设备选一个[客户端](docs/client/README.md)。运行包已带对应平台的 Syncthing。GitHub 发布后从 Releases 选择下表文件，本地构建位于 `releases/v3.0.0-rc.1/`。标有 `source` 的源码包仅用于开发。
+
+| 用途 | 系统与架构 | 包名 | 教程 |
 | --- | --- | --- | --- |
-| 接收 | Windows x64，NTFS | `windows-amd64/Start.cmd` | `Archive/` |
-| 发送 | RK3588，Linux ARM64 | `linux-arm64/start.sh` | `Drop/` |
-| 发送 | Linux x64 或 Windows 上的 WSL2 Ubuntu x64 | `linux-amd64/send` | `Drop/` |
+| 接收与归档 | Windows x64，NTFS | `sfa-server-windows-amd64-v3.0.0-rc.1.zip` | [服务端](docs/server/windows-amd64/README.md) |
+| 现场回传 | Windows x64 | `sfa-client-windows-amd64-v3.0.0-rc.1.zip` | [原生 Windows](docs/client/windows-amd64/README.md) |
+| 现场回传 | Linux x86_64 | `sfa-client-linux-amd64-v3.0.0-rc.1.tar.gz` | [Linux x64](docs/client/linux-amd64/README.md) |
+| 现场回传 | Linux aarch64 | `sfa-client-linux-arm64-v3.0.0-rc.1.tar.gz` | [RK3588 / ARM64](docs/client/linux-arm64/README.md) |
 
-1. 使用 V2 配套的两端部署包。两台设备各自启动，在对方窗口填写完整设备 ID。每个实例只配对一台设备。
-2. 内网互通时可选 `direct`。允许公共发现和中继的网络可选 `relay`。两端需同时运行。
-3. 先将一个无敏感信息的样例放入现场 `Drop/`。确认 Windows 出现 `ARCHIVED`、文件可读、现场收到对应的 `ACK`。
-4. 默认保留原件。需要释放空间时，先检查采集目录的范围和备份，再按手册修改发送端配置。只有 `DELETED` 表示原件已删。
+## 跑通第一份文件
 
-**注意**　原件和队列副本在回执到达前可能同时占用空间。请让生产程序先写临时文件，完成后改名。避免直接监控数据库、密钥目录和业务程序仍会读取的目录。
+1. **服务端**完整解压，在独立目录双击 `Start.cmd`。浏览器打开本机中文页面。选择网络，复制 `SFA3/…` 配对信息。
+2. **客户端**独立解压。Windows 双击 `Start.cmd`，Linux 运行 `./start.sh`。粘贴配对信息，把本机设备 ID 交给服务端。
+3. **服务端**核对完整 ID，点击「添加设备」，输入唯一名称。可重复添加不同客户端。等两边都显示「已连接」。
+4. **客户端**点击「发送测试文件」或另开终端执行 `./client probe`。在服务端 `Archive/设备名/` 打开测试文件，确认客户端收到回执并保留原件。
+5. 后续只需向客户端 `Drop/` 投放成品。若有专用成品目录，可在首次配对时指定它替代 `Drop`。关闭网页后仍可运行，启动窗口需保留。
 
-## 源码入口
+**网络选择**　同一内网或已互通的 VPN 用直连，指定服务端可监听的私有 IPv4 和 TCP 端口。跨网方式使用公共发现和[加密中继](https://docs.syncthing.net/users/relaying.html)，需两端允许相应外网访问。通常无需操作路由器。公司统一出口地址不能直接用于内网监听。两端均需在线才能完成一轮传输和确认。
 
-| 文件 | 职责 |
-| --- | --- |
-| [main.go](main.go) | 配对、网络模式、Syncthing 配置和进程生命周期 |
-| [queue.go](queue.go) | 采集、入队、校验、无覆盖归档 |
-| [receipts.go](receipts.go) | 读取配置、校验回执、清理队列 |
-| [remove_linux.go](remove_linux.go) | 删除前核对文件身份、内容和写入状态 |
-| [os_linux.go](os_linux.go)、[os_windows.go](os_windows.go)、[remove_windows.go](remove_windows.go) | 平台相关行为 |
-| [queue_test.go](queue_test.go)、[deletion_linux_test.go](deletion_linux_test.go) | 归档、异常回执、删除安全性等自动化测试 |
-| [deploy/](deploy/) | 启动脚本和默认关闭清理的配置样例 |
+<details>
+<summary>查看 Windows 界面示例（演示数据）</summary>
 
-## 开始开发
+![多设备归档界面](docs/images/server.png)
 
-在仓库根目录使用 Go 1.27.5 运行 `go test -count=1 -trimpath .`。PowerShell 用户也可执行 [scripts/check.ps1](scripts/check.ps1)，完成当前平台单元测试、三种目标平台的静态检查和编译。复现交付版本、联调与分支管理见[开发指南](docs/development.md)。
+![现场客户端发送路径和清理记录](docs/images/client.png)
 
-## 版本记录
+</details>
 
-| Git 标签 | 原始版本 | 核对依据 |
+## 数据放在哪里，什么时候删除
+
+```text
+现场客户端                                 服务端
+Drop/站点/001.jpg  ──── Syncthing ────►   同步工作区
+       │                                    │ 独立写入、回读、校验
+       │                                    ▼
+       └── 收到匹配回执并复核 ◄──────────  Archive/设备名/站点/001.jpg
+             │
+             └── 默认保留，开启清理后才删除这份原件
+```
+
+- **只监听指定目录及子目录**，包括已有文件。可先写 `001.jpg.part`，写完关闭后改名为 `001.jpg`。点开头的条目和 `.part`、`.tmp`、`~` 后缀会跳过。用唯一文件名，收到回执前不要覆盖、移动或删除。
+- **默认不删除。** 收到第一份有效回执后，核对归档，再在客户端「设置清理」输入 `DELETE`，或执行 `./client cleanup on --confirm DELETE`。只处理本次开启后新登记的文件。用第二份样例验证。可用 `./client cleanup off` 关闭。
+- **清理仅作用于发送目录里的那一份。** 如果从其他位置复制进来，原位置的文件不会被删除。想节省现场空间，可直接写入发送目录，或在同盘移动已完成的文件。
+- 删除会同步至服务端临时接收区，独立归档保留。断网期间未确认的文件会积压。服务端保留模式还会存一份同步数据。重要归档需要额外备份。
+
+[操作和状态排查](docs/TROUBLESHOOTING.md) · [文件与回执机制](docs/architecture.md) · [安全注意事项](SECURITY.md)
+
+## 哪些是官方功能
+
+| 归属 | 负责什么 | 在哪里 |
 | --- | --- | --- |
-| `v1` | 保留原件，归档后释放发送队列 | [测试记录](docs/validation/v1/report.md) · [包摘要](docs/validation/v1/packages.sha256) |
-| `v2` | 增加可选的逐文件确认删除和 Linux x64 部署包 | [测试记录](docs/validation/v2/report.md) · [包摘要](docs/validation/v2/packages.sha256) |
+| [Syncthing 官方应用](https://github.com/syncthing/syncthing/releases/tag/v2.2.0) | 文件监听、块传输、连接加密、重试与断点恢复、设备状态和官方 Web 界面 | 运行包 `vendor/`，原版二进制，版本和摘要由[上游清单](internal/upstream/syncthing.json)锁定 |
+| 本项目的集成代码 | 启动独立实例、配对、设备隔离、网络选择和[官方 REST API](https://docs.syncthing.net/rest/index.html)调用 | [transport](internal/transport/) · [profile](internal/profile/) |
+| 本项目的归档逻辑 | 投递记录、独立归档、摘要回读、回执与受保护的逐份删除 | [transfer](internal/transfer/) |
+| 本项目的界面和分发 | 中文引导、本机状态页、无界面命令行、启动脚本和打包校验 | [app](internal/app/) · [cmd](cmd/) · [deploy](deploy/) |
 
-两个版本均从已有试用包恢复。提交时间代表导入时间。标签标记的是本工具的源码快照，Syncthing 有独立版本。仓库只保留源码、配置样例、操作说明和脱敏的验证资料。
+本项目独立开发。自研部分使用 [MIT License](LICENSE)，原版 Syncthing 使用 MPL-2.0。详见[第三方声明和对应源码](THIRD_PARTY_NOTICES.md)。
 
-现有传输实测覆盖 WSL2、模拟 ARM64 和 Windows 之间的本机直连。真实 RK3588、公网中继和长时间运行仍需现场验证。
+## 维护
+
+[开发与测试](docs/development.md) · [发版与回滚](docs/releasing.md) · [更新记录](CHANGELOG.md) · [贡献说明](CONTRIBUTING.md) · [V2 历史手册](docs/legacy/v2/deployment.md)
