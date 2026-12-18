@@ -71,3 +71,20 @@ func TestIncomingLinkAndArchiveFailure(t *testing.T) {
 	}
 	absent(t, filepath.Join(linked.out, h.File))
 }
+
+func TestDropOwnership(t *testing.T) {
+	f := setup(t, true)
+	if e := PrepareDrop(f.src, "second", true); e == nil {
+		t.Fatal("another client took over a dedicated Drop")
+	}
+	h, id := f.issue(t, "still-here", "data")
+	f.archive(t, h.File, "data")
+	must(t, os.Remove(filepath.Join(f.src, ".stignore")))
+	if e := PrepareDrop(f.src, "first", false); e == nil {
+		t.Fatal("a missing marker was recreated on startup")
+	}
+	if done, _ := f.complete(h, id); done {
+		t.Fatal("cleanup outlived its source binding")
+	}
+	contents(t, filepath.Join(f.src, h.File), "data")
+}

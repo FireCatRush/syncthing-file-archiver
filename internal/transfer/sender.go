@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"syncthing-file-archiver/internal/localfile"
 )
 
 // IgnoreRules are installed only in a dedicated, application-managed Drop.
@@ -48,18 +46,22 @@ func checkName(name string) (string, error) {
 type Sender struct {
 	*Channel
 	root      *os.Root
+	owner     string
 	epoch     string
 	last      map[string]string
 	completed map[string]string
 	run       context.Context // reconciliation and cleanup run on the same worker
 }
 
-func (q *Channel) NewSender(source, epoch string) (*Sender, error) {
+func (q *Channel) NewSender(source, epoch, owner string) (*Sender, error) {
+	if err := PrepareDrop(source, owner, false); err != nil {
+		return nil, err
+	}
 	root, err := os.OpenRoot(source)
 	if err != nil {
 		return nil, err
 	}
-	s := &Sender{Channel: q, root: root, last: map[string]string{}, completed: map[string]string{}}
+	s := &Sender{Channel: q, root: root, owner: owner, last: map[string]string{}, completed: map[string]string{}}
 	s.SetEpoch(epoch)
 	return s, nil
 }
@@ -75,6 +77,9 @@ func (s *Sender) SetEpoch(epoch string) {
 
 // Probe exercises the normal data, request and receipt paths with no user data.
 func (s *Sender) Probe() (string, error) {
+	if err := s.checkDrop(); err != nil {
+		return "", err
+	}
 	name := "SFA-test-" + Token()[:12] + ".txt"
 	f, err := s.root.OpenFile(name+".part", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
@@ -95,6 +100,10 @@ func (s *Sender) Probe() (string, error) {
 // The client stores small requests only. The producer keeps each immutable
 // file under a unique name until the server acknowledges its archive.
 func (s *Sender) Reconcile(ctx context.Context) (pending int, again bool) {
+	if err := s.checkDrop(); err != nil {
+		s.retry("", err)
+		return 0, true
+	}
 	s.run = ctx
 	defer func() { s.run = nil }()
 	next := map[string]string{}
@@ -250,23 +259,54 @@ func (s *Sender) process(name, key, mark string) (bool, error) {
 	return false, e
 }
 
-// Create a local ignore file before the first scan. Never replace user rules.
-func PrepareDrop(dir string) error {
+// A comment in the local Syncthing ignore file binds a dedicated directory
+// to one client without adding any other tracking files there.
+func PrepareDrop(dir, owner string, initial bool) error {
+	if owner == "" {
+		return errors.New("发送目录缺少归属信息")
+	}
+	rules := "// SFA3 " + Hash(owner) + "\n" + IgnoreRules
 	path := filepath.Join(dir, ".stignore")
 	data, err := readSmall(path, 65536)
 	if err == nil {
-		if strings.ReplaceAll(string(data), "\r\n", "\n") != IgnoreRules {
-			return errors.New("该目录已有其他 .stignore 规则，请换用独立的成品目录")
+		if strings.ReplaceAll(string(data), "\r\n", "\n") != rules {
+			return errors.New("发送目录归属或忽略规则发生变化，请使用独立成品目录并保留原 .stignore")
 		}
 		return nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if _, err = os.Lstat(filepath.Join(dir, ".stfolder")); err == nil {
+	if !initial {
+		return errors.New("发送目录的 .stignore 已丢失，请检查路径、挂载和目录备份，清理已暂停")
+	}
+	if _, e := os.Lstat(filepath.Join(dir, ".stfolder")); e == nil {
 		return errors.New("该目录已经由其他 Syncthing 实例管理")
-	} else if !errors.Is(err, os.ErrNotExist) {
+	} else if !errors.Is(e, os.ErrNotExist) {
+		return e
+	}
+	// Exclusive creation prevents two fresh clients from claiming the same Drop.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
 		return err
 	}
-	return localfile.Write(path, []byte(IgnoreRules))
+	if _, err = f.WriteString(rules); err == nil {
+		err = f.Sync()
+	}
+	return errors.Join(err, f.Close())
+}
+
+func (s *Sender) checkDrop() error {
+	pinned, e := s.root.Stat(".")
+	if e != nil {
+		return e
+	}
+	current, e := os.Lstat(s.root.Name())
+	if e != nil {
+		return e
+	}
+	if !current.IsDir() || !os.SameFile(current, pinned) {
+		return errors.New("发送目录已被替换，暂停清理和登记")
+	}
+	return PrepareDrop(s.root.Name(), s.owner, false)
 }

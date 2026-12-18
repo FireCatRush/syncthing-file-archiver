@@ -40,7 +40,7 @@ func (s *Sender) complete(h Request, id string) (bool, error) {
 	return true, nil
 }
 func (s *Sender) stillCurrent(key, id string) bool {
-	if s.run != nil && s.run.Err() != nil {
+	if (s.run != nil && s.run.Err() != nil) || s.checkDrop() != nil {
 		return false
 	}
 	_, cur, err := s.readRequest(key)

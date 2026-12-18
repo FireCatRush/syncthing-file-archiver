@@ -75,7 +75,12 @@ progress.low::-webkit-progress-value{background:#cb6727}
 #disk{position:absolute;width:31%;right:28px;top:44%}
 .panel{margin-top:18px;padding:22px 26px}
 .keyline{background:#f4f7f5;border-radius:8px;padding:11px 14px;margin:14px 0 0;letter-spacing:.35px}
-.location{border-top:1px solid var(--line);margin-top:16px;padding-top:14px}
+.pairheading{border-top:1px solid var(--line);margin-top:18px;padding-top:13px}
+.disclosure{background:transparent;padding:5px 0;color:var(--ink)}
+.disclosure:hover{color:var(--green)}
+#expandIcon{font-size:17px;line-height:1;color:var(--green)}
+#togglePair[aria-expanded="true"] #expandIcon{transform:rotate(180deg)}
+#path{font-size:15px;color:#095842;font-weight:600;margin:6px 0 5px}
 .location>div{min-width:0}
 .device{display:grid;grid-template-columns:1.3fr .65fr 1fr auto;align-items:center;gap:16px;padding:18px 0 0}
 .device+.device{border-top:1px solid var(--line);margin-top:15px}
@@ -107,7 +112,7 @@ dialog p{margin:14px 0}
 dialog input[readonly]{background:var(--bg)}
 #official .row{margin:18px 0 10px}
 #closeBtn{padding:7px}
-#toast{position:fixed;z-index:2;bottom:30px;left:50%;transform:translateX(-50%);min-width:170px;max-width:92vw;text-align:center;color:#fff;background:#183c31;box-shadow:0 8px 35px #122e2126;padding:13px 24px;border-radius:11px;overflow-wrap:anywhere}
+#toast{pointer-events:none;position:fixed;z-index:2;top:85px;left:50%;transform:translateX(-50%);min-width:170px;max-width:92vw;text-align:center;color:#fff;background:#183c31;box-shadow:0 8px 35px #122e2126;padding:13px 24px;border-radius:11px;overflow-wrap:anywhere}
 @media (max-width:850px){
   .pairgrid{grid-template-columns:1fr}
   .metrics section{padding:0 17px}

@@ -151,6 +151,12 @@ function setup(v, server) {
   $("steps").innerHTML = steps.map(([title, hint]) => "<li><b>" + title + "</b><small>" + hint + "</small></li>").join("");
 }
 
+function expandPair(expanded) {
+  $("togglePair").setAttribute("aria-expanded", String(expanded));
+  show("pairDetail", expanded);
+}
+$("togglePair").onclick = () => expandPair($("pairDetail").hidden);
+
 function render(v) {
   const first = !current || Boolean(current.mode) !== Boolean(v.mode);
   current = v;
@@ -163,6 +169,7 @@ function render(v) {
     text("role", role);
     text("versions", "File Archiver " + v.version + "  ·  Syncthing " + v.syncthing);
     if (!v.mode) setup(v, server);
+    else expandPair(server ? peers.length === 0 : !v.hasReceipt);
     $("mainBtn").innerHTML = server ? icon("plus") + "添加设备" : icon("fileIcon") + "发送测试文件";
   }
   show("tools", true);
@@ -193,7 +200,8 @@ function render(v) {
   text("copyText", server ? "复制配对信息" : "复制设备 ID");
   text("pairValue", server ? v.invite : v.id);
   text("pairHelp", server ? "发给可信客户端，核对对方返回的设备 ID 后再添加设备。" : "把这串 ID 发给服务端管理员，请对方添加本机。");
-  text("pathLabel", server ? "归档目录 · 按设备名称分开存放" : "仅回传下方目录及子目录 · 先写 .part，完成后改成唯一文件名，收到回执前请勿改动");
+  text("pathTitle", server ? "本机归档目录" : "本机发送目录");
+  text("pathLabel", server ? "按设备名称分开存放，现场删除不影响已归档文件。" : "只回传此目录及子目录。先写 .part，完成后改成唯一文件名，收到回执前请勿改动。");
   text("path", v.path);
   text("peerTitle", server ? "现场设备" : "连接详情");
   text("peerHint", "同步进度来自 Syncthing");

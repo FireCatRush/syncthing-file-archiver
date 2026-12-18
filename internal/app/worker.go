@@ -58,18 +58,20 @@ func folderFor(p profile.Profile) string {
 	return path
 }
 
-func prepare(p profile.Profile) error {
+func prepare(p profile.Profile, initial bool) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
 	if err := directory("state/channels"); err != nil {
 		return err
 	}
-	if err := directory(folderFor(p)); err != nil {
-		return err
+	if initial || p.Role == profile.Server {
+		if err := directory(folderFor(p)); err != nil {
+			return err
+		}
 	}
 	if p.Role == profile.Client {
-		if err := transfer.PrepareDrop(p.Source); err != nil {
+		if err := transfer.PrepareDrop(p.Source, p.Self, initial); err != nil {
 			return err
 		}
 	}
@@ -101,7 +103,7 @@ func (a *App) newWorker(p profile.Profile, l profile.Link) (*worker, error) {
 	}
 	w := &worker{link: l, notify: make(chan struct{}, 1), done: make(chan struct{})}
 	if p.Role == profile.Client {
-		w.agent, e = ch.NewSender(l.Path, p.Epoch)
+		w.agent, e = ch.NewSender(l.Path, p.Epoch, p.Self)
 	} else {
 		w.agent, e = ch.NewReceiver(l.Payload, l.Path)
 	}

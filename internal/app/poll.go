@@ -32,7 +32,7 @@ func (a *App) ensure() {
 		a.retryAt = time.Now().Add(5 * time.Second)
 	}
 	if a.engine == nil && !time.Now().Before(a.retryAt) {
-		if err := prepare(a.p); err != nil {
+		if err := prepare(a.p, false); err != nil {
 			a.failed(err)
 			return
 		}

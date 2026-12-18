@@ -52,7 +52,8 @@ func setup(t *testing.T, cleanup bool) *fixture {
 	if cleanup {
 		epoch = Token()
 	}
-	f.Sender, e = q.NewSender(f.src, epoch)
+	must(t, PrepareDrop(f.src, "first", true))
+	f.Sender, e = q.NewSender(f.src, epoch, "first")
 	must(t, e)
 	t.Cleanup(func() { f.Sender.Close() })
 	f.receiver, e = q.NewReceiver(f.in, f.out)
@@ -229,8 +230,8 @@ func TestMetadataTamper(t *testing.T) {
 }
 func TestClientLifecycle(t *testing.T) {
 	f := setup(t, true)
-	must(t, PrepareDrop(f.src))
-	must(t, PrepareDrop(f.src))
+	must(t, PrepareDrop(f.src, "first", false))
+	must(t, PrepareDrop(f.src, "first", false))
 	for _, name := range []string{"draft.part", "a.tmp", ".secret", "empty"} {
 		file := filepath.Join(f.src, name)
 		must(t, os.WriteFile(file, nil, 0600))
@@ -250,7 +251,7 @@ func TestClientLifecycle(t *testing.T) {
 	absent(t, filepath.Join(f.src, "empty"))
 	contents(t, filepath.Join(f.out, "empty"), "")
 	must(t, os.WriteFile(filepath.Join(f.src, ".stignore"), []byte("mine"), 0600))
-	if PrepareDrop(f.src) == nil {
+	if PrepareDrop(f.src, "first", false) == nil {
 		t.Fatal("existing ignore rules overwritten")
 	}
 	contents(t, filepath.Join(f.src, ".stignore"), "mine")

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -88,8 +89,13 @@ func (a *App) close() {
 // A saved profile is the source of truth across crashes. An online server
 // changes its shares in one Syncthing API call without restarting other peers.
 func (a *App) configure(p profile.Profile) error {
-	if err := prepare(p); err != nil {
-		return err
+	// Closing the cleanup switch must remain possible if the marker file
+	// was lost. A restarted worker still has to validate the directory.
+	disabling := a.p.Epoch != "" && p.Epoch == ""
+	if !disabling {
+		if err := prepare(p, a.p.Mode == ""); err != nil {
+			return err
+		}
 	}
 	initial := a.p.Mode == ""
 	if initial && p.Role == profile.Server && p.Mode == "direct" {
@@ -256,6 +262,9 @@ func (a *App) act(cmd Action) (Result, error) {
 				return Result{}, errors.New("设备不存在")
 			}
 		}
+		if st, err := os.Lstat(path); err != nil || !st.IsDir() {
+			return Result{}, errors.New("目标目录已移动或被替换，请检查路径")
+		}
 		return Result{}, transport.OpenLocal(path)
 	case "official":
 		if a.engine == nil || a.engine.Exited() {
@@ -266,7 +275,7 @@ func (a *App) act(cmd Action) (Result, error) {
 		if empty {
 			break
 		}
-		if err := prepare(p); err != nil {
+		if err := prepare(p, false); err != nil {
 			return Result{}, err
 		}
 		if err := a.syncWorkers(p); err != nil {

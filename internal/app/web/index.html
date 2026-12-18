@@ -83,14 +83,18 @@
       <section><span id="pendingLabel"></span><strong id="pending"></strong><small id="pendingHint"></small></section>
       <section><span id="diskLabel"></span><strong id="free"></strong><progress id="disk" max="100" aria-label="磁盘使用率"></progress><small id="diskTotal"></small></section>
     </div>
-    <section class="card panel">
-      <div class="row"><h2 id="infoTitle"></h2>
+    <section class="card panel" id="locations">
+      <div class="row location">
+        <div><h2 id="pathTitle"></h2><code id="path"></code><small id="pathLabel"></small></div>
+        <button id="openBtn" class="plain"><svg><use href="#folder"/></svg>打开目录</button>
+      </div>
+      <div class="row pairheading">
+        <button class="disclosure" id="togglePair" aria-expanded="true" aria-controls="pairDetail"><span id="infoTitle"></span><span id="expandIcon" aria-hidden="true">⌄</span></button>
         <button id="copyBtn" class="plain"><svg><use href="#copyIcon"/></svg><span id="copyText"></span></button>
       </div>
-      <div class="keyline"><code id="pairValue"></code></div>
-      <p class="hint" id="pairHelp"></p>
-      <div class="row location"><div><small id="pathLabel"></small><code id="path"></code></div>
-        <button id="openBtn" class="plain"><svg><use href="#folder"/></svg>打开目录</button>
+      <div id="pairDetail">
+        <div class="keyline"><code id="pairValue"></code></div>
+        <p class="hint" id="pairHelp"></p>
       </div>
     </section>
     <section class="card panel">
