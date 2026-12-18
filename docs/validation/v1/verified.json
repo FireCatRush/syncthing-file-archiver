@@ -1,0 +1,44 @@
+[
+  {
+    "path": "payload.bin",
+    "length": 2097152,
+    "sha256": "d3c7f42de13830300a712933e4cb62faf82dda0a501b1e441dce3d3d4fc88433",
+    "pass": true
+  },
+  {
+    "path": "same.txt",
+    "length": 10,
+    "sha256": "3a79bf37b571938d1f2907afb6a643f48088b83769dde8bc58f5ee866a5c3636",
+    "pass": true
+  },
+  {
+    "path": "测点 A\\首轮.csv",
+    "length": 28,
+    "sha256": "54b104825bfd2c7b28919a2694cc75eb5f7fc4b479f9819f3b48cc12a8993df0",
+    "pass": true
+  },
+  {
+    "path": "zero.bin",
+    "length": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "pass": true
+  },
+  {
+    "path": "offline.csv",
+    "length": 21,
+    "sha256": "a88359f4245b7ba2a7757e0ba0df474b2fda42da068022f013c095e5ab207a54",
+    "pass": true
+  },
+  {
+    "path": "same__b03d44cd60d71de6.txt",
+    "length": 10,
+    "sha256": "b03d44cd60d71de68a4aca7808c6f768802f6d6c414430ff8ccea10c1aa57b4c",
+    "pass": true
+  },
+  {
+    "path": "abc\\投递测试.txt",
+    "length": 15,
+    "sha256": "9c06a593a7d746e76e2ede30fa59009723887496ab49f12f04b77cc319dbdde0",
+    "pass": true
+  }
+]

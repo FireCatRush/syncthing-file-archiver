@@ -1,0 +1,4 @@
+db64a21a7022a764d4ff295b71cfa8b08b676d60f99fea2da5865cfafcad1112  linux-arm64/send
+08c65f99147646bf0938b9092216b4624cba4b5d85c35adfc8263728e24d5d77  linux-arm64/vendor/syncthing
+06f3eaaa69b198265dad2dc2cd4bf80ea6e1ebc5d9bd26ffcfb232dfea716734  windows-amd64/receive.exe
+e844a794eb7698dd2b9e315117cb3bdf90f79bdd8126badb77d6dd0e1a047ce8  windows-amd64/vendor/syncthing.exe
