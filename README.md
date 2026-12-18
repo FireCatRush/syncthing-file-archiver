@@ -4,7 +4,7 @@
 
 **当前试用版为 MonitorPilot V2。** Go 模块沿用 `monitorpilot`。这是独立的文件投递工具，使用 Syncthing 2.2.0 传输队列与回执。
 
-[操作手册](docs/usage.html) · [部署步骤](docs/deployment.md) · [V2 测试记录](docs/validation/v2/report.md)
+[操作手册](docs/usage.html) · [部署步骤](docs/deployment.md) · [V2 测试记录](docs/validation/v2/report.md) · [开发、验证与 Git 恢复](docs/development.md)
 
 ## 现场使用
 
@@ -32,6 +32,10 @@
 | [os_linux.go](os_linux.go)、[os_windows.go](os_windows.go)、[remove_windows.go](remove_windows.go) | 平台相关行为 |
 | [queue_test.go](queue_test.go)、[deletion_linux_test.go](deletion_linux_test.go) | 归档、异常回执、删除安全性等自动化测试 |
 | [deploy/](deploy/) | 启动脚本和默认关闭清理的配置样例 |
+
+## 开始开发
+
+在仓库根目录使用 Go 1.27.5 运行 `go test -count=1 -trimpath .`。PowerShell 用户也可执行 [scripts/check.ps1](scripts/check.ps1)，完成当前平台单元测试、三种目标平台的静态检查和编译。复现交付版本、联调与分支管理见[开发指南](docs/development.md)。
 
 ## 版本记录
 
