@@ -40,6 +40,31 @@ func leaseIntact(f *os.File) bool {
 func regular(st os.FileInfo) bool {
 	return st.Mode().IsRegular() && st.Sys().(*syscall.Stat_t).Nlink == 1
 }
+
+// F_SETLEASE sets FASYNC on its open file description. Older OverlayFS
+// kernels reject reads through that description with EIO. Use a separate
+// open (not dup) for hashing and verify it is the very file under lease.
+func digestUnderLease(parent *os.Root, name string, pinned os.FileInfo) (string, error) {
+	reader, err := parent.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return "", err
+	}
+	defer reader.Close()
+	st, err := reader.Stat()
+	if err != nil {
+		return "", err
+	}
+	// os.Root can resolve symlinks inside the root. Check the entry too.
+	entry, err := parent.Lstat(name)
+	if err != nil {
+		return "", err
+	}
+	if !regular(st) || !regular(entry) || !os.SameFile(pinned, st) || !os.SameFile(st, entry) || stamp(st) != stamp(pinned) {
+		return "", errors.New("复核时文件已替换或发生变化")
+	}
+	return digest(reader)
+}
+
 func (s *Sender) removeExact(local string, h Request, key, id string) (bool, string, error) {
 	parent, e := s.root.OpenRoot(filepath.Dir(local))
 	if errors.Is(e, os.ErrNotExist) {
@@ -75,9 +100,9 @@ func (s *Sender) removeExact(local string, h Request, key, id string) (bool, str
 	if e = readLease(f); e != nil {
 		return false, "", e
 	}
-	hash, e := digest(f)
+	hash, e := digestUnderLease(parent, name, pinned)
 	if e != nil {
-		return false, "", e
+		return false, "", fmt.Errorf("已收到归档回执，清理前复核失败，保留原件并重试（%w）", e)
 	}
 	if hash != h.SHA256 {
 		return false, "原件内容与本次归档不同", nil

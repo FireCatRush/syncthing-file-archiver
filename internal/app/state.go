@@ -208,6 +208,10 @@ func printStatus(v Snapshot) {
 		fmt.Printf("磁盘可用 %.1f GiB\n", float64(v.Free)/(1<<30))
 	}
 	for _, e := range v.Activity[:min(4, len(v.Activity))] {
-		fmt.Printf("%s %s [%s] %q\n", e.Time.Local().Format(time.DateTime), e.Stage, e.Device, e.File)
+		fmt.Printf("%s %s [%s] %q", e.Time.Local().Format(time.DateTime), e.Stage, e.Device, e.File)
+		if v.Role == profile.Client && e.Stage == "RETRY" && e.Detail != "" {
+			fmt.Printf("  %q", e.Detail)
+		}
+		fmt.Println()
 	}
 }
