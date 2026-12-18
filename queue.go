@@ -19,8 +19,9 @@ import (
 )
 
 type Header struct {
-	Path string
-	Size int64
+	Path     string
+	Size     int64
+	Delivery string `json:",omitempty"`
 }
 
 var packetRE = regexp.MustCompile("^[0-9a-f]{64}\\.pkt$")
@@ -43,14 +44,21 @@ func atomicWrite(path string, data []byte) error {
 	}
 	return os.Rename(f.Name(), path)
 }
-func pathKey(name string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(name))) }
-func packet(id string) string    { return filepath.Join("state", "spool", id+".pkt") }
-func receipt(id string) string   { return filepath.Join("state", "receipts", id+".ok") }
-func confirmed(id string) bool {
+func pathKey(name string) string      { return fmt.Sprintf("%x", sha256.Sum256([]byte(name))) }
+func packet(id string) string         { return filepath.Join("state", "spool", id+".pkt") }
+func receipt(id string) string        { return filepath.Join("state", "receipts", id+".ok") }
+func cleanupReceipt(id string) string { return filepath.Join("state", "receipts", id+".done") }
+func confirmed(id string) bool        { return receiptMatches(receipt(id), id) }
+func cleanupConfirmed(id string) bool { return receiptMatches(cleanupReceipt(id), id) }
+func receiptMatches(path, id string) bool {
 	if len(id) != 64 {
 		return false
 	}
-	f, e := os.Open(receipt(id))
+	st, e := os.Lstat(path)
+	if e != nil || !st.Mode().IsRegular() || st.Size() != 65 {
+		return false
+	}
+	f, e := os.Open(path)
 	if e != nil {
 		return false
 	}
@@ -76,21 +84,22 @@ func checkName(name string) (string, error) {
 }
 
 type Scanner struct {
-	root   *os.Root
-	last   map[string]string
-	staged map[string]string
+	cleanup bool
+	root    *os.Root
+	last    map[string]string
+	staged  map[string]string
 }
 
-func newScanner(source string) *Scanner {
+func newScanner(source string, cleanup bool) *Scanner {
 	if windows {
 		return nil
 	}
 	r, e := os.OpenRoot(source)
 	fail(e)
-	return &Scanner{root: r, last: map[string]string{}, staged: map[string]string{}}
+	return &Scanner{root: r, cleanup: cleanup, last: map[string]string{}, staged: map[string]string{}}
 }
 func (s *Scanner) tick() {
-	// Receipts can free only locally generated packet copies, never the source.
+	// Process each receipt independently, including those that arrived during a restart.
 	ls, e := os.ReadDir("state/spool")
 	if e != nil {
 		log.Print(e)
@@ -101,11 +110,9 @@ func (s *Scanner) tick() {
 			continue
 		}
 		id := entry.Name()[:64]
-		if confirmed(id) {
-			if e = os.Remove(packet(id)); e != nil {
-				log.Print(e)
-			} else {
-				log.Printf("ACK %s 已归档，只清理发送队列副本", id)
+		if cleanupConfirmed(id) || confirmed(id) {
+			if e = s.complete(id); e != nil {
+				log.Printf("RETRY %s %v", id, e)
 			}
 		}
 	}
@@ -116,6 +123,10 @@ func (s *Scanner) tick() {
 			return nil
 		}
 		if d.IsDir() {
+			if strings.HasPrefix(d.Name(), holdPrefix) {
+				log.Printf("HOLD %q 请核对上次清理留下的文件，未自动删除", name)
+				return fs.SkipDir
+			}
 			if d.Name() == ".stfolder" || d.Name() == ".stversions" {
 				return fs.SkipDir
 			}
@@ -163,7 +174,7 @@ func (s *Scanner) stage(name, mark string) error {
 	if b, e := os.ReadFile(index); e == nil {
 		fields := strings.Split(string(b), "\n")
 		if len(fields) == 2 && fields[0] == mark && packetRE.MatchString(fields[1]+".pkt") {
-			if _, e = os.Stat(packet(fields[1])); e == nil || confirmed(fields[1]) {
+			if _, e = os.Stat(packet(fields[1])); e == nil || confirmed(fields[1]) || cleanupConfirmed(fields[1]) {
 				return nil
 			}
 		}
@@ -180,9 +191,22 @@ func (s *Scanner) stage(name, mark string) error {
 	if !before.Mode().IsRegular() || stamp(before) != mark {
 		return errors.New("文件正在改变")
 	}
-	h, e := json.Marshal(Header{Path: name, Size: before.Size()})
+	head := Header{Path: name, Size: before.Size()}
+	if s.cleanup {
+		var nonce [16]byte
+		if _, e = rand.Read(nonce[:]); e != nil {
+			return e
+		}
+		head.Delivery = fmt.Sprintf("%x", nonce)
+	}
+	h, e := json.Marshal(head)
 	if e != nil {
 		return e
+	}
+	if s.cleanup {
+		if e = roomForPacket(before.Size()); e != nil {
+			return e
+		}
 	}
 	tmp, e := os.CreateTemp("state/work", "pending-")
 	if e != nil {
@@ -213,7 +237,7 @@ func (s *Scanner) stage(name, mark string) error {
 		return e
 	}
 	id := fmt.Sprintf("%x", hash.Sum(nil))
-	if !confirmed(id) {
+	if s.cleanup || !confirmed(id) {
 		if e = os.Rename(tmp.Name(), packet(id)); e != nil {
 			return e
 		}
@@ -233,12 +257,13 @@ func receive() {
 		return
 	}
 	defer archive.Close()
+	pruneReceipts()
 	for _, d := range ls {
 		if !packetRE.MatchString(d.Name()) || !d.Type().IsRegular() {
 			continue
 		}
 		id := d.Name()[:64]
-		if confirmed(id) {
+		if confirmed(id) || cleanupConfirmed(id) {
 			continue
 		}
 		if e = archiveOne(archive, id); e != nil {
@@ -334,7 +359,11 @@ func archiveOne(root *os.Root, id string) error {
 		if !ok {
 			continue
 		}
-		if err = atomicWrite(receipt(id), []byte(id+"\n")); err != nil {
+		path := receipt(id)
+		if header.Delivery != "" {
+			path = cleanupReceipt(id)
+		}
+		if err = atomicWrite(path, []byte(id+"\n")); err != nil {
 			return err
 		}
 		log.Printf("ARCHIVED %s bytes=%d sha256=%s file=%q", id, n, expected, dest)

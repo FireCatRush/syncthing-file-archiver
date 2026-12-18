@@ -24,7 +24,7 @@ func TestArchive(t *testing.T) {
 	}
 	defer a.Close()
 	save := func(name, payload string, bad bool) string {
-		h, e := json.Marshal(Header{name, int64(len(payload))})
+		h, e := json.Marshal(Header{Path: name, Size: int64(len(payload))})
 		if e != nil {
 			t.Fatal(e)
 		}

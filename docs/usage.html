@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MonitorPilot V2 ｜ 文件传输使用说明</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1f5f7;color:#193246;font:16px/1.75 "Microsoft YaHei","PingFang SC",sans-serif;overflow-wrap:anywhere}
+main{max-width:960px;margin:0 auto;padding:30px 22px 55px}
+header{background:#102d43;color:white;border-radius:17px;padding:29px 34px}
+header small{color:#8be4ce;letter-spacing:1.1px;font-weight:700}h1,h2,h3,p{margin:0}
+h1{font-size:clamp(24px,4vw,34px);line-height:1.35;margin:10px 0}
+header p{color:#d6e5ee}nav{margin:18px 0 22px;display:flex;gap:8px 17px;flex-wrap:wrap}
+a{color:#056965;text-underline-offset:4px}nav a{font-weight:bold;font-size:15px}
+section{background:white;padding:24px 30px;margin:15px 0;border:1px solid #d8e4e8;border-radius:14px;scroll-margin-top:10px}
+h2{font-size:22px;line-height:1.5;margin-bottom:12px;display:flex;align-items:baseline;gap:9px}
+h2 b{font:700 16px/1.8 Consolas,monospace;color:#087568}h3{font-size:18px;color:#085f58;margin:21px 0 6px}
+p+p,pre+p{margin-top:10px}code,pre{font:0.93em/1.65 Consolas,"Microsoft YaHei",monospace}
+code{background:#eef4f6;color:#163f59;padding:2px 5px;border-radius:4px}
+pre{margin:9px 0 13px;background:#122e42;color:#fff;padding:12px 16px;white-space:pre-wrap;word-break:break-all;border-radius:8px}
+ol,ul{padding-left:1.5em;margin:8px 0}li+li{margin-top:6px}
+.hint,.warn{padding:12px 16px;border-left:4px solid #138579;background:#ecf8f4;margin-top:13px}
+.warn{border-color:#ca791a;color:#73430c;background:#fff5df}
+table{border-collapse:collapse;width:100%;text-align:left;font-size:15px;margin:12px 0}
+td,th{border-bottom:1px solid #d8e4e8;padding:9px;vertical-align:top}
+th{background:#eff6f5}td:first-child{width:24%}
+footer{font-size:14px;color:#426178;padding:6px 2px}
+@media(max-width:600px){main{padding:10px}header,section{padding:18px 14px}td,th{padding:6px}body{font-size:15px}h2{font-size:20px}pre{padding:10px}}
+@media print{@page{margin:15mm}main{padding:0}body{background:white;font-size:10.5pt}section{padding:10px 0;border:0;margin:0}header{padding:0}header,header p,header small,pre{color:#112d42;background:white}pre{border:1px solid #cad9e2}a{color:inherit}nav{display:none}h2,h3{break-after:avoid}tr,pre,.warn,.hint{break-inside:avoid}h2{font-size:16pt}h3{font-size:13pt}td,th{font-size:10pt}}
+</style>
+</head>
+<body>
+<main>
+<header><small>MonitorPilot　/　V2　·　现场操作手册</small>
+<h1>现场放进 Drop，公司在 Archive 收件</h1>
+<p>一台现场设备 → 一台 Windows 电脑。配对一次，之后两边同时运行就自动传。默认保留现场原件。</p></header>
+<nav><a href="#win">公司电脑</a><a href="#rk">RK3588</a><a href="#wsl">现场 Windows</a><a href="#x64">普通 Linux</a><a href="#pair">首次配对</a><a href="#file">试传与验收</a><a href="#daily">日常使用</a><a href="#clean">自动删除</a><a href="#help">排查</a></nav>
+<section id="packages"><h2>部署包位置</h2><p>这是开发仓库内的手册。使用 <code>MonitorPilot-v2-QuickStart.zip</code> 中的 <code>packages</code> 文件夹取得对应程序。可对照<a href="validation/v2/packages.sha256">原始压缩包摘要</a>核验文件。程序包与运行数据在 Git 仓库外单独存放。</p></section><section id="win">
+<h2><b>01</b> 公司 Windows 电脑收文件</h2>
+<p><strong>已看到 <code>windows-amd64\Start.cmd</code> 就直接双击它。</strong> 先让窗口停在“输入另一端的设备 ID”，再启动现场端。程序上方会显示本机设备 ID 和实际归档目录。</p>
+<table><tr><th>用途</th><th>按本手册解压后的位置</th></tr>
+<tr><td>双击启动</td><td><code>D:\MonitorTransfer\windows-amd64\Start.cmd</code></td></tr>
+<tr><td>查看收件</td><td><code>D:\MonitorTransfer\windows-amd64\Archive</code></td></tr>
+<tr><td>传输记录</td><td><code>D:\MonitorTransfer\windows-amd64\state\activity.log</code></td></tr></table>
+<p><strong>换新电脑时</strong>，将完整资料包解压到 <code>D:\MonitorTransfer</code>，再把其中的 <a href="#packages">packages\Windows-x64.zip</a> 解压到同一个 <code>D:\MonitorTransfer</code>。保留 <code>vendor</code> 子目录。选可写的本地 NTFS 盘，换盘后以启动窗口显示的路径为准。</p>
+<p class="hint">Windows 接收程序只收件。无需打开 FileZilla 或 Syncthing 网页，也不用填写 FTP 用户名、密码或公司公网 IP。多个现场设备各用独立解压目录和配对信息。</p>
+</section>
+<section>
+<h2><b>02</b> 在现场选一种发送方式</h2>
+<p>下面三种只需选一种。以普通用户运行，首次用全新目录安装。若要直接监控已有文件夹，请先看<a href="#custom">自定义采集目录</a>。现场只需拿对应的压缩包，请勿复制另一台设备的 <code>state</code>。</p>
+<h3 id="rk">A　RK3588 工控机 · Linux ARM64</h3>
+<p>用向日葵将 <a href="#packages">RK3588-arm64.tar.gz</a> 传到现场 Linux 用户的家目录。在现场终端运行 <code>uname -m</code>，确认显示 <code>aarch64</code> 或 <code>arm64</code>。首次运行下面整段。</p>
+<pre>mkdir -m 700 "$HOME/monitor-transfer" &amp;&amp;
+tar -xzf "$HOME/RK3588-arm64.tar.gz" -C "$HOME/monitor-transfer" &amp;&amp;
+cd "$HOME/monitor-transfer/linux-arm64" &amp;&amp;
+sh start.sh</pre>
+<p>配对时自动建立投递目录 <code>~/monitor-transfer/linux-arm64/Drop</code>。<code>~</code> 代表当前用户家目录。输入对端 ID 后，窗口会显示“采集目录”。</p>
+<h3 id="wsl">B　现场也是 Windows x64 · 需要 WSL2 和 Ubuntu</h3>
+<p>V2 暂无原生 Windows 发送程序。先在现场 PowerShell 运行 <code>wsl --list --verbose</code>，确认 Ubuntu 一行的 VERSION 是 2。若没有该环境，请参照 <a href="https://learn.microsoft.com/zh-cn/windows/wsl/install">微软安装指南</a>完成安装和首次用户设置，再继续。</p>
+<p>在现场建好文件夹 <code>D:\MonitorTransfer\packages</code>，把 <a href="#packages">Linux-x64-WSL2.tar.gz</a> 放进去。打开 Ubuntu 终端，确认 <code>uname -m</code> 返回 <code>x86_64</code>。在 Ubuntu 里运行以下命令。</p>
+<pre>mkdir -m 700 "$HOME/monitor-transfer" &amp;&amp;
+tar -xzf /mnt/d/MonitorTransfer/packages/Linux-x64-WSL2.tar.gz -C "$HOME/monitor-transfer" &amp;&amp;
+cd "$HOME/monitor-transfer/linux-amd64" &amp;&amp;
+./send</pre>
+<p><strong>在 Windows 里怎么放文件？</strong> 完成第 03 步后，另开一个相同用户的 Ubuntu 终端执行下面这行。将打开的文件夹固定到资源管理器的“快速访问”，以后把文件拖进去即可。</p>
+<pre>cd "$HOME/monitor-transfer/linux-amd64/Drop" &amp;&amp; explorer.exe .</pre>
+<p>没有弹出窗口时，执行 <code>wslpath -w "$HOME/monitor-transfer/linux-amd64/Drop"</code>，把输出粘贴到资源管理器地址栏。这里的发送目录在 Ubuntu 文件系统内。从 D 盘复制进去的文件，D 盘原件仍会保留。</p>
+<h3 id="x64">C　普通 Linux 电脑 · x86_64</h3>
+<p><code>uname -m</code> 返回 <code>x86_64</code> 时，将 <a href="#packages">Linux-x64-WSL2.tar.gz</a> 传入 Linux 家目录。运行后投递目录为 <code>~/monitor-transfer/linux-amd64/Drop</code>。</p>
+<pre>mkdir -m 700 "$HOME/monitor-transfer" &amp;&amp;
+tar -xzf "$HOME/Linux-x64-WSL2.tar.gz" -C "$HOME/monitor-transfer" &amp;&amp;
+cd "$HOME/monitor-transfer/linux-amd64" &amp;&amp;
+./send</pre>
+<p class="hint">如果提示目录已存在，先看<a href="#daily">日常启动方法</a>。已有配对请勿覆盖安装。</p>
+</section>
+<section id="pair">
+<h2><b>03</b> 两边交换一次设备 ID</h2>
+<ol>
+<li>公司电脑窗口中，把“本机设备 ID”下面的整行字符连同短横线复制给现场，粘贴到现场的“输入另一端的设备 ID”，按回车。</li>
+<li>把现场窗口的本机设备 ID 复制回公司电脑，在公司窗口粘贴并回车。核对双方 ID，勿发送私钥、密码或整个 <code>state</code> 目录。</li>
+<li><strong>跨外网</strong>且两端网络允许使用公共发现和中继时，在两个窗口各输入 <code>relay</code>，按回车。双方都要能够主动访问相关服务。公共中继转发加密流量，可见设备 ID、出口 IP 和流量大小。</li>
+<li>两个窗口都保持运行。“传输已启动”只表示本机程序启动。出现 <code>Established secure connection</code> 表示建立连接。再按下一步传一份文件验收。</li>
+</ol>
+<p>已有互通内网或 VPN 时可选 <code>direct</code>。两边都选这一项，依次填写各自的“本机内网 IPv4:端口”和“对端内网 IPv4:端口”。一端填的本机地址应与另一端填的对端地址一致。详细示例见 <a href="deployment.md">原版说明</a>。</p>
+</section>
+<section id="file">
+<h2><b>04</b> 放一个文件，确认收到了</h2>
+<p>在现场的 <strong>Drop</strong> 里建一个“测点01”子目录，放一个无敏感内容的小文件 <code>test.txt</code>。也可另开现场终端，按平台执行命令。请在新的空投递目录里试传。</p>
+<h3>RK3588 示例</h3>
+<pre>cd "$HOME/monitor-transfer/linux-arm64/Drop" &amp;&amp;
+mkdir -p 测点01 &amp;&amp;
+printf 'transfer check\n' &gt; 测点01/test.txt.part &amp;&amp;
+mv -n 测点01/test.txt.part 测点01/test.txt</pre>
+<p>普通 x64 Linux 和 WSL2 用户把命令中的 <code>linux-arm64</code> 换成 <code>linux-amd64</code>。也可在 Windows 资源管理器里直接放文件。</p>
+<h3>在公司电脑查看结果</h3>
+<pre>D:\MonitorTransfer\windows-amd64\Archive\测点01\test.txt</pre>
+<p>在资源管理器打开该文件，看内容是否正确。先看公司窗口的 <code>ARCHIVED</code>，再看现场窗口的 <code>ACK</code>。相同的长编号代表同一次投递。第一次联网可能要等待。</p>
+<p class="hint">以后只要往采集目录里放写完的普通文件即可，不用点击同步。保留子目录。同名同内容会复用已有归档，同名不同内容会加摘要后缀留存。现场删文件不影响公司归档。公司手工删掉归档后不能指望现场自动补回。</p>
+</section>
+<section id="daily">
+<h2><b>05</b> 日常启动、停机和指定目录</h2>
+<p>第一次配对后设置保存在 <code>state/pair.json</code>。重启后按下表运行，无需重填 ID。两端同时在线才会传，关闭终端、退出登录或电脑休眠可能中断传输。当前版本不自动开机启动。</p>
+<table><tr><th>设备</th><th>以后每次启动</th></tr>
+<tr><td>公司 Windows</td><td>双击 <code>windows-amd64\Start.cmd</code></td></tr>
+<tr><td>RK3588</td><td><code>cd ~/monitor-transfer/linux-arm64 &amp;&amp; sh start.sh</code></td></tr>
+<tr><td>Linux x64、WSL2</td><td>在 Linux 或 Ubuntu 执行 <code>cd ~/monitor-transfer/linux-amd64 &amp;&amp; ./send</code></td></tr></table>
+<p>在运行窗口按 <code>Ctrl+C</code> 正常停止。断线期间原件和待传副本可能同时占用空间，重启后会继续处理未确认的文件。请关注两端可用空间。</p>
+<h3 id="custom">自定义采集目录</h3>
+<p>采集软件已经往独立目录 <code>/data/my-export</code> 输出成品时，可以直接监控它。先确认目录存在。首次启动时用下面对应的命令替换第 02 步最后一行。该目录会取代 Drop，窗口显示的“采集目录”为准。</p>
+<table><tr><td>RK3588</td><td><code>sh start.sh "/data/my-export"</code></td></tr>
+<tr><td>Linux x64</td><td><code>./send -source "/data/my-export"</code></td></tr></table>
+<p>请使用独立绝对路径。目录内已有文件、后续新增文件、普通隐藏文件和子目录都可能上传。避开业务数据库、整个家目录、程序目录和仍在使用的工作区。建议采集软件先写 <code>.part</code>，完成后再改成正式文件名，避免传到中间版本。</p>
+<p>更换采集目录、设备或模式时，请先处理未确认的队列，停掉两端、保留旧目录，再用全新解压目录重新配对。勿手改配对文件或删除 <code>state</code>。</p>
+</section>
+<section id="clean">
+<h2><b>06</b> 可选功能 · 传完一份删一份</h2>
+<p>默认 <code>false</code> 保留原件。先完成一次保留模式的试传。只对允许转移、能独立备份的成品目录开启清理。停止发送端，编辑与 <code>send</code> 同目录的 <code>config.json</code>，保存以下内容并重新启动发送端。</p>
+<pre>{ "delete_after_upload": true }</pre>
+<p>另放一个新样例验证。公司回读校验后发送回执，现场复核文件身份、内容和写入状态，再逐个删除对应原件。看到 <code>DELETED</code> 才代表实际删除。改回 <code>false</code> 后也要重启发送端。</p>
+<p class="warn"><strong>开启后整个采集目录都在清理范围内。</strong> 包括已有及新增的符合条件的文件。只复制到 Drop 时，能够清理的是 Drop 中的副本。要释放业务磁盘空间，建议让采集软件直接将已完成文件输出到专用采集目录。不要把唯一备份交给自动清理。</p>
+<p>自动清理需要 Linux 文件所有权、目录写权限和文件系统读租约支持。请在本地 Linux 文件系统试验，WSL2 推荐使用 Ubuntu 家目录下的 Drop。若现场长期断网，待传文件仍可能占满磁盘。</p>
+</section>
+<section id="help">
+<h2><b>07</b> 收不到文件，先看哪一端</h2>
+<table><tr><th>现象</th><th>下一步</th></tr>
+<tr><td>没有 QUEUED</td><td>检查现场显示的采集目录，确认文件已写完，等待几秒。跳过 .part、.tmp、符号链接和空目录。避免 Windows 不支持的文件名。</td></tr>
+<tr><td>只有 QUEUED</td><td>检查两边程序是否都在运行、ID 是否互填、模式是否相同。查看两端的 <code>state/transport.log</code> 有无连接记录。能用向日葵也可能连不上公共中继。</td></tr>
+<tr><td>ARCHIVED</td><td>公司已经归档。以接收窗口显示的目录为准，按子目录、文件名或摘要后缀查找。</td></tr>
+<tr><td>有 ACK，原件还在</td><td>回执已收到。默认会保留原件。核对开关和启动提示。KEEP 表示没有执行原件删除，只有 DELETED 才表示已删。</td></tr>
+<tr><td>RETRY 或 HOLD</td><td>查看同目录的 <code>state/activity.log</code>。RETRY 时检查文件占用、磁盘和权限。HOLD 时先停机，保留隐藏的 .monitorpilot-hold-*、原路径及归档，逐一核对后再处理。</td></tr></table>
+<p>单机测试已验证 Windows 接收、WSL2 Ubuntu x64 发送、模拟 ARM64 发送和内网直连。另以 Windows 路径向 WSL2 的 Drop 放入中文子目录下的样例，校验与回执均正常。真实 RK3588、现场 Windows 环境和跨外网中继仍需现场试传。</p>
+</section>
+<footer>MonitorPilot V2 · 单向归档试用版　|　<a href="validation/v2/report.md">测试记录</a>　<a href="validation/v2/packages.sha256">校验清单</a>　<a href="https://docs.syncthing.net/users/relaying.html">中继说明</a>　<a href="https://learn.microsoft.com/zh-cn/windows/wsl/filesystems">微软 WSL 文件操作说明</a></footer>
+</main>
+</body>
+</html>

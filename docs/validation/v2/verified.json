@@ -1,0 +1,52 @@
+[
+  {
+    "file": "保留模式.txt",
+    "sha256": "f8b8d606f58d0b8abb84204e63fe61a7b4940f8d3d725cf76c7557e789e89703",
+    "pass": true
+  },
+  {
+    "file": "来自ARM64.txt",
+    "sha256": "854cdc98418bf3f7a9c66546fb0e8acfe94ff527fa58e31269014b12bf786d61",
+    "pass": true
+  },
+  {
+    "file": "现场 子目录\\首份.csv",
+    "sha256": "8c954e0e6d2816a4af9132083e190fa6f529433c5fb2493340c709f4a9178c3f",
+    "pass": true
+  },
+  {
+    "file": "offline.txt",
+    "sha256": "6684650cf9236cef6517b7b555bf115d930c06232e23babc4653c86bfd2cc37e",
+    "pass": true
+  },
+  {
+    "file": "parallel.txt",
+    "sha256": "0d12419c0aad2f036d4802277a869c68e27880f9b2faf6dce01bac25bebaa52d",
+    "pass": true
+  },
+  {
+    "file": "same__021ba92c7806db1d.txt",
+    "sha256": "021ba92c7806db1d79d2971aceea4368ea1d85be480fee0442d732ca8ab48eb6",
+    "pass": true
+  },
+  {
+    "file": "same.txt",
+    "sha256": "a4ed41df5e9a0f927ee2adfdee19810fed7cc46b9099cf493f0c0b835d195d45",
+    "pass": true
+  },
+  {
+    "file": "writer__b8ac7d469417723b.csv",
+    "sha256": "b8ac7d469417723bf31cbf9f898ccf35b12d74fd9d2700581f2042b8a067c42f",
+    "pass": true
+  },
+  {
+    "file": "writer.csv",
+    "sha256": "aaf9ff488e0767da5ea1d56118e6f65a16c5633b0cefc1fa089bd3ab1810613d",
+    "pass": true
+  },
+  {
+    "file": "zero.bin",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "pass": true
+  }
+]

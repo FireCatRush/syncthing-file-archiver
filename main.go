@@ -92,7 +92,7 @@ func pair(self string, o Settings) Settings {
 		if !st.IsDir() || !filepath.IsAbs(o.Source) || inDir(o.Source, base) || (inDir(base, o.Source) && o.Source != absolute("Drop")) {
 			log.Fatal("请选择独立的绝对目录，或使用默认的 Drop。")
 		}
-		fmt.Println("只读采集目录：", o.Source)
+		fmt.Println("采集目录：", o.Source)
 	}
 	if o.Mode == "" {
 		o.Mode = prompt("公司批准使用公共发现及加密中继后输入 relay。内网或 VPN 输入 direct。其他输入退出：")
@@ -198,6 +198,16 @@ func main() {
 		mkdir("Archive")
 	}
 	o = pair(self, o)
+	cleanup := false
+	if !windows {
+		cleanup, e = deleteSetting("config.json")
+		fail(e)
+		if cleanup {
+			log.Printf("删除模式已开启：归档确认后逐个删除本次投递的源文件。目录 %q", o.Source)
+		} else {
+			log.Print("保留模式：只清理已确认的队列副本，保留全部源文件。")
+		}
+	}
 	for _, name := range []string{"spool", "receipts", "work", "sent"} {
 		mkdir("state/" + name)
 	}
@@ -227,7 +237,7 @@ func main() {
 	log.Printf("传输已启动 mode=%s，按 Ctrl+C 停止", o.Mode)
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
-	scan := newScanner(o.Source)
+	scan := newScanner(o.Source, cleanup)
 	for {
 		select {
 		case e := <-finish:
