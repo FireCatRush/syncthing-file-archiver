@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $go = Join-Path $root 'tools/go/bin/go.exe'
 if (-not (Test-Path -LiteralPath $go)) {
-    $go = (Get-Command go -CommandType Application).Source
+    $go = (Get-Command go -CommandType Application -TotalCount 1).Source
 }
 $bin = Split-Path -Parent $go
 $format = Join-Path $bin 'gofmt'
