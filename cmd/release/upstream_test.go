@@ -1,0 +1,35 @@
+package main
+
+import (
+	"os"
+	"syncthing-file-archiver/internal/upstream"
+	"testing"
+)
+
+func TestOfficial(t *testing.T) {
+	if _, e := os.Stat("../../build/upstream"); e != nil {
+		t.Skip("download the verified upstream cache first")
+	}
+	for platform, asset := range upstream.Locked.Platforms {
+		t.Run(platform, func(t *testing.T) {
+			if _, err := os.Stat("../../build/upstream/" + asset.Filename); os.IsNotExist(err) {
+				t.Skip("asset not in this checkout")
+			}
+			files, e := official("../../build/upstream", true, platform)
+			if e != nil || len(files) != 5 {
+				t.Fatal(e, len(files))
+			}
+		})
+	}
+}
+func TestRejectBadCache(t *testing.T) {
+	dir := t.TempDir()
+	platform := "linux-arm64"
+	path := dir + "/" + upstream.Locked.Platforms[platform].Filename
+	if e := os.WriteFile(path, []byte("bad"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := official(dir, true, platform); e == nil {
+		t.Error("corrupt download trusted")
+	}
+}
