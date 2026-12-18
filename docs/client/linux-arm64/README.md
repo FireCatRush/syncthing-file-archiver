@@ -8,7 +8,7 @@
 2. 把对应的 `tar.gz` 放在可写、允许执行程序的本地磁盘，用日常采集用户登录。`uname -m` 应显示 `aarch64` 或 `arm64`，`getconf LONG_BIT` 应为 `64`。在下载目录运行一次解压命令。
 
 ```sh
-tar -xzf sfa-client-linux-arm64-v3.0.0-rc.1.tar.gz
+tar -xzf sfa-client-linux-arm64-v3.0.0-rc.2.tar.gz
 cd sfa-client-linux-arm64
 ./start.sh
 ```
@@ -50,7 +50,7 @@ mv -n "$name.part" "$name"
 ./client status
 ```
 
-`ACK` 表示已确认归档。`DELETED` 才表示现场这一份已清理。前一轮已登记保留的文件不会被新开关追删。Linux 需要文件属主权限、目录写权限和本地文件系统读租约支持，建议在实际 ext4 数据盘验证。遇到 `RETRY` 先看日志，不要改权限强删。
+`ACK` 表示已确认归档。`DELETED` 才表示现场这一份已清理。前一轮已登记保留的文件不会被新开关追删。Linux 需要文件属主权限、目录写权限和本地文件系统读租约支持，建议在实际 ext4 数据盘验证。遇到 `RETRY` 时，`./client status` 会显示近期错误详情。启动时会先打印历史记录，请按时间和文件名判读。同步 100% 只表示传输进度，确认现场清理请看对应的 `DELETED`。
 
 | 操作 | 在解压目录执行 |
 | --- | --- |
@@ -62,4 +62,4 @@ mv -n "$name.part" "$name"
 
 不要把运行过的 `state/` 复制到其他设备。离线故障排查见随包的 `TROUBLESHOOTING.md`。
 
-本版在本机 ARM64 模拟环境验证过。请在真实 RK3588 使用测试文件确认网络、存储和删除权限后，再接入生产数据。
+本版包含经过 RK3588 实机验证的 Linux 5.10 OverlayFS 清理修复。不同固件和存储配置可能有差异，请在自己的成品目录完成一次保留和一次清理测试后，再接入生产数据。

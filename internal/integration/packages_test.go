@@ -104,6 +104,9 @@ func TestReleaseContents(t *testing.T) {
 					t.Fatal("missing", f)
 				}
 			}
+			if strings.TrimSpace(string(files[prefix+"VERSION"].Data)) != archiver.Version {
+				t.Fatal("outdated package version")
+			}
 			if !strings.Contains(string(files[prefix+"README.md"].Data), name) {
 				t.Fatal("outdated deployment instructions")
 			}
@@ -130,7 +133,7 @@ func TestReleaseContents(t *testing.T) {
 	if manifest.Commit != "dev" {
 		version := "syncthing-file-archiver-v" + archiver.Version
 		source := unpack(t, version+"-source.zip")
-		for _, path := range []string{"VERSION", "go.mod", "LICENSE", "cmd/client/main.go", "cmd/server/main.go", ".github/workflows/release.yml"} {
+		for _, path := range []string{"VERSION", "go.mod", "LICENSE", "cmd/client/main.go", "cmd/server/main.go", ".github/workflows/release.yml", "docs/releases/v" + archiver.Version + ".md"} {
 			if len(source[version+"/"+path].Data) == 0 {
 				t.Fatal("missing source", path)
 			}

@@ -1,6 +1,6 @@
 # 服务端 · Windows x64
 
-这台电脑接收文件，可同时接入多台客户端。请下载 `sfa-server-windows-amd64-v3.0.0-rc.1.zip`。无需另装 Go、Syncthing 或 FileZilla。
+这台电脑接收文件，可同时接入多台客户端。请下载 `sfa-server-windows-amd64-v3.0.0-rc.2.zip`。无需另装 Go、Syncthing 或 FileZilla。
 
 ## 第一次运行
 

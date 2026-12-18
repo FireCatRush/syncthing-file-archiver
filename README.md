@@ -4,18 +4,18 @@
 
 适用于监测站、工控机和 RK3588 等设备。V3 由原版 Syncthing 直接监听专用目录，现场无需再为同一份文件保留整份投递副本。自研部分负责部署、设备配对、归档与安全清理。
 
-**当前为 v3.0.0-rc.1 候选版** · [版本说明](docs/releases/v3.0.0-rc.1.md) · [本机验证](docs/validation/v3/report.md) · [从 V2 迁移](docs/migration.md)
+**[下载 v3.0.0-rc.2 预发布版](https://github.com/FireCatRush/syncthing-file-archiver/releases/tag/v3.0.0-rc.2)** · [版本说明](docs/releases/v3.0.0-rc.2.md) · [验证记录](docs/validation/v3/rc.2.md)
 
-## 选哪个包
+## 下载安装包
 
-先选接收文件的[服务端](docs/server/README.md)，再为每台现场设备选一个[客户端](docs/client/README.md)。运行包已带对应平台的 Syncthing。GitHub 发布后从 Releases 选择下表文件，本地构建位于 `releases/v3.0.0-rc.1/`。标有 `source` 的源码包仅用于开发。
+先选接收文件的[服务端](docs/server/README.md)，再为每台现场设备选一个[客户端](docs/client/README.md)。运行包已带对应平台的 Syncthing。点击下表中的包名即可下载，下载后可用 [SHA256SUMS](https://github.com/FireCatRush/syncthing-file-archiver/releases/download/v3.0.0-rc.2/SHA256SUMS) 校验。标有 `source` 的源码包仅用于开发。
 
-| 用途 | 系统与架构 | 包名 | 教程 |
+| 用途 | 系统与架构 | 下载 | 教程 |
 | --- | --- | --- | --- |
-| 接收与归档 | Windows x64，NTFS | `sfa-server-windows-amd64-v3.0.0-rc.1.zip` | [服务端](docs/server/windows-amd64/README.md) |
-| 现场回传 | Windows x64 | `sfa-client-windows-amd64-v3.0.0-rc.1.zip` | [原生 Windows](docs/client/windows-amd64/README.md) |
-| 现场回传 | Linux x86_64 | `sfa-client-linux-amd64-v3.0.0-rc.1.tar.gz` | [Linux x64](docs/client/linux-amd64/README.md) |
-| 现场回传 | Linux aarch64 | `sfa-client-linux-arm64-v3.0.0-rc.1.tar.gz` | [RK3588 / ARM64](docs/client/linux-arm64/README.md) |
+| 接收与归档 | Windows x64，NTFS | [`sfa-server-windows-amd64-v3.0.0-rc.2.zip`](https://github.com/FireCatRush/syncthing-file-archiver/releases/download/v3.0.0-rc.2/sfa-server-windows-amd64-v3.0.0-rc.2.zip) | [服务端](docs/server/windows-amd64/README.md) |
+| 现场回传 | Windows x64 | [`sfa-client-windows-amd64-v3.0.0-rc.2.zip`](https://github.com/FireCatRush/syncthing-file-archiver/releases/download/v3.0.0-rc.2/sfa-client-windows-amd64-v3.0.0-rc.2.zip) | [原生 Windows](docs/client/windows-amd64/README.md) |
+| 现场回传 | Linux x86_64 | [`sfa-client-linux-amd64-v3.0.0-rc.2.tar.gz`](https://github.com/FireCatRush/syncthing-file-archiver/releases/download/v3.0.0-rc.2/sfa-client-linux-amd64-v3.0.0-rc.2.tar.gz) | [Linux x64](docs/client/linux-amd64/README.md) |
+| 现场回传 | Linux aarch64 | [`sfa-client-linux-arm64-v3.0.0-rc.2.tar.gz`](https://github.com/FireCatRush/syncthing-file-archiver/releases/download/v3.0.0-rc.2/sfa-client-linux-arm64-v3.0.0-rc.2.tar.gz) | [RK3588 / ARM64](docs/client/linux-arm64/README.md) |
 
 ## 跑通第一份文件
 
@@ -51,7 +51,7 @@ Drop/站点/001.jpg  ──── Syncthing ────►   同步工作区
 - **只监听指定目录及子目录**，包括已有文件。可先写 `001.jpg.part`，写完关闭后改名为 `001.jpg`。点开头的条目和 `.part`、`.tmp`、`~` 后缀会跳过。用唯一文件名，收到回执前不要覆盖、移动或删除。
 - **默认不删除。** 收到第一份有效回执后，核对归档，再在客户端「设置清理」输入 `DELETE`，或执行 `./client cleanup on --confirm DELETE`。只处理本次开启后新登记的文件。用第二份样例验证。可用 `./client cleanup off` 关闭。
 - **清理仅作用于发送目录里的那一份。** 如果从其他位置复制进来，原位置的文件不会被删除。想节省现场空间，可直接写入发送目录，或在同盘移动已完成的文件。
-- 删除会同步至服务端临时接收区，独立归档保留。断网期间未确认的文件会积压。服务端保留模式还会存一份同步数据。重要归档需要额外备份。
+- 删除会同步至服务端临时接收区，独立归档保留。断网期间未确认的文件会积压。客户端采用保留模式时，服务端还会存一份同步数据。重要归档需要额外备份。
 
 [操作和状态排查](docs/TROUBLESHOOTING.md) · [文件与回执机制](docs/architecture.md) · [安全注意事项](SECURITY.md)
 
@@ -68,4 +68,4 @@ Drop/站点/001.jpg  ──── Syncthing ────►   同步工作区
 
 ## 维护
 
-[开发与测试](docs/development.md) · [发版与回滚](docs/releasing.md) · [更新记录](CHANGELOG.md) · [贡献说明](CONTRIBUTING.md) · [V2 历史手册](docs/legacy/v2/deployment.md)
+[开发与测试](docs/development.md) · [发版与回滚](docs/releasing.md) · [更新记录](CHANGELOG.md) · [贡献说明](CONTRIBUTING.md) · [迁移与回退](docs/migration.md)

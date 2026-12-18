@@ -1,6 +1,6 @@
 # 现场客户端 · Windows x64
 
-使用 `sfa-client-windows-amd64-v3.0.0-rc.1.zip`。原生运行，无需 WSL 或额外的 Syncthing 安装程序。
+使用 `sfa-client-windows-amd64-v3.0.0-rc.2.zip`。原生运行，无需 WSL 或额外的 Syncthing 安装程序。
 
 ## 配对和试传
 

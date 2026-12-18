@@ -29,8 +29,9 @@ go run ./cmd/release
 验证发布目录的脚本示例使用当前候选版。
 
 ```powershell
-./scripts/check.ps1 -ReleaseDir releases/v3.0.0-rc.1
-Push-Location releases/v3.0.0-rc.1
+$dir = Join-Path releases ('v' + (Get-Content -Raw VERSION).Trim())
+./scripts/check.ps1 -ReleaseDir $dir
+Push-Location $dir
 Get-Content SHA256SUMS | ForEach-Object {
     $digest, $name = $_ -split '  ', 2
     if ((Get-FileHash -Algorithm SHA256 -LiteralPath $name).Hash -ne $digest) { throw $name }
