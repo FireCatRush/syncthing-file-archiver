@@ -198,7 +198,7 @@ func source(commit string) ([]byte, error) {
 	return files.Encode("syncthing-file-archiver-"+tag, ".zip")
 }
 
-var sensitive = regexp.MustCompile(`(?i)(^|/)(state|drop|archive|spool|receipts|build|releases|backups|vendor|\.git|tools/go)(/|$)|\.(exe|key|pem|log|pkt|pfx|zip|bundle)$|(^|/)(profile|session|pair)\.json$`)
+var sensitive = regexp.MustCompile(`(?i)^(releases|tools/go)(/|$)|(^|/)(state|drop|archive|spool|receipts|build|backups|vendor|\.git)(/|$)|\.(exe|key|pem|log(\.1)?|pkt|pfx|zip|bundle)$|(^|/)((profile|session|pair)\.json|config\.xml|\.env|\.stignore)$`)
 
 func assemble(t target, files bundle.Files, scratch, commit string) (string, []byte, string, error) {
 	goos, arch, _ := strings.Cut(t.platform, "-")

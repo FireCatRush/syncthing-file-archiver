@@ -33,3 +33,18 @@ func TestRejectBadCache(t *testing.T) {
 		t.Error("corrupt download trusted")
 	}
 }
+
+// The root releases directory contains binaries. The documentation with the
+// same directory name is intentionally part of a checkout and source package.
+func TestSourceInventory(t *testing.T) {
+	for _, path := range []string{"docs/releases/v3.0.0-rc.1.md", ".github/workflows/release.yml", "internal/bundle/archive.go", "docs/legacy/v2/config.example.json"} {
+		if sensitive.MatchString(path) {
+			t.Error("unexpected exclusion", path)
+		}
+	}
+	for _, path := range []string{"releases/v1/secret", "test/state/a", "ops/Archive/result", "backup/session.json", "test/transport.log.1", "ops/key.pem", "bin/app.exe", "client/.stignore", "state/syncthing/config.xml"} {
+		if !sensitive.MatchString(path) {
+			t.Error("sensitive source not rejected", path)
+		}
+	}
+}
