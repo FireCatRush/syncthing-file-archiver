@@ -72,7 +72,10 @@ func (i *instance) command(ctx context.Context, exe string, args ...string) *exe
 		return exec.CommandContext(ctx, exe, args...)
 	}
 	cmd := exec.CommandContext(ctx, filepath.Join(tools, "usr/bin/proot"), append([]string{"-q", filepath.Join(tools, "usr/bin/qemu-aarch64-static"), exe}, args...)...)
-	cmd.Env = append(os.Environ(), "LD_LIBRARY_PATH="+filepath.Join(tools, "usr/lib/x86_64-linux-gnu"))
+	// Keep the emulated process independent of host tooling, credentials
+	// and shell environment. PRoot traces every nested exec.
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + i.dir, "PWD=" + i.dir, "LC_ALL=C.UTF-8", "TMPDIR=/tmp", "GOMAXPROCS=2",
+		"LD_LIBRARY_PATH=" + filepath.Join(tools, "usr/lib/x86_64-linux-gnu")}
 	cmd.Dir = i.dir
 	return cmd
 }

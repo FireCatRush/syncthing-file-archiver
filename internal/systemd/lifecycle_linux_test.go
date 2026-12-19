@@ -78,7 +78,7 @@ func TestSerializeAcrossScopes(t *testing.T) {
 // No call to sudo or systemctl. Test the same staging and publishing commands
 // using only the current user's files under t.TempDir().
 func TestPublishWithoutOverwriting(t *testing.T) {
-	for _, bin := range []string{"mktemp", "install", "ln", "unlink"} {
+	for _, bin := range []string{"mktemp", "tee", "chmod", "ln", "unlink"} {
 		if _, err := os.Stat("/usr/bin/" + bin); err != nil {
 			t.Skip(err)
 		}

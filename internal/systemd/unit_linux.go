@@ -135,7 +135,7 @@ func publishSystem(dir string, data []byte, run func(string, ...string) *exec.Cm
 	create.Stdout = nil
 	out, err := create.Output()
 	if err != nil {
-		return err
+		return fmt.Errorf("创建服务临时文件失败：%w", err)
 	}
 	tmp := strings.TrimSpace(string(out))
 	if filepath.Dir(tmp) != dir || filepath.Clean(tmp) != tmp ||
@@ -147,16 +147,25 @@ func publishSystem(dir string, data []byte, run func(string, ...string) *exec.Cm
 			err = errors.Join(err, fmt.Errorf("请核对临时文件 %s：%w", tmp, e))
 		}
 	}()
-	copyFile := run("/usr/bin/install", "-T", "-m", "0644", "--", "/dev/stdin", tmp)
+	// Stream stdin instead of reopening /dev/stdin as a regular source.
+	// The latter is not portable across coreutils implementations.
+	copyFile := run("/usr/bin/tee", "--", tmp)
 	copyFile.Stdin = bytes.NewReader(data)
+	copyFile.Stdout = nil
 	if err = copyFile.Run(); err != nil {
-		return err
+		return fmt.Errorf("写入服务临时文件失败：%w", err)
+	}
+	if err = run("/usr/bin/chmod", "0644", "--", tmp).Run(); err != nil {
+		return fmt.Errorf("设置服务文件权限失败：%w", err)
 	}
 	got, err := readUnit(tmp)
 	if err != nil || !bytes.Equal(got, data) {
 		return errors.New("服务文件内容校验失败，未发布单元")
 	}
-	return run("/usr/bin/ln", "-T", "--", tmp, filepath.Join(dir, name)).Run()
+	if err = run("/usr/bin/ln", "-T", "--", tmp, filepath.Join(dir, name)).Run(); err != nil {
+		return fmt.Errorf("发布系统服务失败，请核对同名文件和目录权限：%w", err)
+	}
+	return nil
 }
 
 func (m manager) removeFile(expected []byte) error {

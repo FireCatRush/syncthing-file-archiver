@@ -257,6 +257,7 @@ progress.low::-moz-progress-bar {background:var(--amber)}
 .timeline p+p {margin-top:5px}
 .empty {text-align:center; padding:20px 10px; color:var(--sub)}
 footer {font-size:12px; flex-wrap:wrap; padding:20px 0 30px; gap:6px 12px}
+#runtimeHint {text-wrap:balance}
 
 /* Local controls */
 dialog {

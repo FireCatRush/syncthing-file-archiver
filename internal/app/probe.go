@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"time"
 
 	"syncthing-file-archiver/internal/transfer"
@@ -67,16 +68,20 @@ func (s session) waitProbe(file string, timeout time.Duration) error {
 	if file == "" {
 		return errors.New("当前运行版本无法跟踪本次试传，请检查客户端版本和日志")
 	}
+	client := "./client"
+	if runtime.GOOS == "windows" {
+		client = ".\\client.exe"
+	}
 	deadline := time.Now().Add(timeout)
 	last := ""
 	for {
 		left := time.Until(deadline)
 		if left <= 0 {
-			return fmt.Errorf("尚未确认 %s，后台会继续处理。请用 client status 和 client logs 核对同名记录，无需重复发送", file)
+			return fmt.Errorf("尚未确认 %s，后台会继续处理。请用 %s status 和 %s logs 核对同名记录，无需重复发送", file, client, client)
 		}
 		var v Snapshot
 		if err := s.requestTimeout(nil, &v, min(left, 3*time.Second)); err != nil {
-			return fmt.Errorf("等待 %s 时连接中断，请在 client logs 核对该文件：%w", file, err)
+			return fmt.Errorf("等待 %s 时连接中断，请在 %s logs 核对该文件：%w", file, client, err)
 		}
 		found := false
 		for _, p := range v.Probes {
@@ -99,7 +104,7 @@ func (s session) waitProbe(file string, timeout time.Duration) error {
 			break
 		}
 		if !found {
-			return fmt.Errorf("当前试传列表中未找到 %s，结果未确认。请用 client logs 核对同名记录", file)
+			return fmt.Errorf("当前试传列表中未找到 %s，结果未确认。请用 %s logs 核对同名记录", file, client)
 		}
 		time.Sleep(min(500*time.Millisecond, time.Until(deadline)))
 	}

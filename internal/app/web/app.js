@@ -477,6 +477,7 @@ function render(v) {
   runInfo(v);
   show("notice", Boolean(v.error));
   text("notice", v.error || "");
+  if (v.error && $("toast").textContent === v.error) show("toast", false);
   show("diskNotice", Boolean(v.diskWarning));
   text("diskNotice", v.diskWarning || "");
   if (!v.mode) return;
