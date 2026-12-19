@@ -289,6 +289,7 @@ func assemble(t target, files bundle.Files, scratch, commit string) (string, []b
 		"licenses/go-LICENSE.txt": "third_party/go/LICENSE.txt",
 		"licenses/syncthing.json": "internal/upstream/syncthing.json",
 		"TROUBLESHOOTING.md":      "docs/TROUBLESHOOTING.md",
+		"RESOURCES.md":            "docs/resources.md",
 		"VERSION":                 "VERSION",
 	}
 	if goos == "linux" {

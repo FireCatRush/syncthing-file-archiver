@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"net"
 	"net/http"
@@ -193,6 +194,31 @@ func contains(v app.Snapshot, stage, file string) bool {
 	return false
 }
 
+func verifyEngineBudget(t *testing.T, dir string, count, maxFolders, incoming int) {
+	t.Helper()
+	var cfg struct {
+		Folders []struct {
+			Scan    int  `xml:"rescanIntervalS,attr"`
+			Watch   bool `xml:"fsWatcherEnabled,attr"`
+			Hashers int  `xml:"hashers"`
+			Copiers int  `xml:"copiers"`
+		} `xml:"folder"`
+		Concurrency int `xml:"options>maxFolderConcurrency"`
+		Incoming    int `xml:"options>maxConcurrentIncomingRequestKiB"`
+	}
+	if err := xml.Unmarshal(read(t, filepath.Join(dir, "state", "syncthing", "config.xml")), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Folders) != count || cfg.Concurrency != maxFolders || cfg.Incoming != incoming {
+		t.Fatal("unexpected engine limits", len(cfg.Folders), cfg.Concurrency, cfg.Incoming)
+	}
+	for _, f := range cfg.Folders {
+		if f.Scan != 120 || !f.Watch || f.Hashers != 1 || f.Copiers != 1 {
+			t.Fatal("unexpected scanner budget", f)
+		}
+	}
+}
+
 func TestDelivery(t *testing.T) {
 	packageDir(t)
 	listener, e := net.Listen("tcp4", "127.0.0.1:0")
@@ -334,5 +360,21 @@ func TestDelivery(t *testing.T) {
 	s.until("mirror deletion", func(v app.Snapshot) bool { return !exists(mirrored) })
 	if !bytes.Equal(read(t, filepath.Join(serverA, file)), body) {
 		t.Fatal("propagated delete damaged archive")
+	}
+	verifyEngineBudget(t, a.dir, 3, 2, 32<<10)
+	verifyEngineBudget(t, s.dir, 6, 4, 64<<10)
+	// Neither a zero-byte file nor finalizing a temporary name increases the
+	// number of bytes under Drop. Neither path calls probe or an explicit rescan.
+	if err := os.Rename(filepath.Join(custom, "incomplete.part"), filepath.Join(custom, "finished.txt")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(custom, "empty.bin"), nil, 0600)
+	b.until("same-byte-count deliveries", func(v app.Snapshot) bool {
+		return contains(v, "KEEP", "empty.bin") && contains(v, "KEEP", "finished.txt")
+	})
+	for name, want := range map[string]string{"empty.bin": "", "finished.txt": "draft"} {
+		if string(read(t, filepath.Join(serverB, name))) != want || string(read(t, filepath.Join(custom, name))) != want {
+			t.Fatal("idle delivery damaged content", name)
+		}
 	}
 }

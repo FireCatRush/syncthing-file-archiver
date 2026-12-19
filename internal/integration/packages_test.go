@@ -145,7 +145,7 @@ func TestReleaseContents(t *testing.T) {
 				start, exe = "Start.cmd", ".exe"
 			}
 			files := unpack(t, name)
-			expected := []string{"LICENSE", "VERSION", "THIRD_PARTY_NOTICES.md", "README.md", "TROUBLESHOOTING.md", start, role + exe,
+			expected := []string{"LICENSE", "VERSION", "THIRD_PARTY_NOTICES.md", "README.md", "TROUBLESHOOTING.md", "RESOURCES.md", start, role + exe,
 				"vendor/README.txt", "vendor/AUTHORS.txt", "vendor/LICENSE.txt", "vendor/release.sig", "vendor/syncthing" + exe, "licenses/syncthing.json", "licenses/go-LICENSE.txt"}
 			if exe == "" {
 				expected = append(expected, "install.sh")

@@ -87,10 +87,46 @@ func TestHostedLinuxService(t *testing.T) {
 		return v
 	}
 	first := check()
+	// Exercise the documented optional budget only on this newly installed
+	// disposable unit. Inspect the actual cgroup, not just systemd's reply.
+	if exists("/sys/fs/cgroup/cgroup.controllers") {
+		update := func(cpu, memory string) {
+			t.Helper()
+			if !owned() {
+				t.Fatal("unit changed during resource test")
+			}
+			out, err := exec.CommandContext(ctx, "/usr/bin/sudo", "-n", "/usr/bin/systemctl", "--runtime", "set-property", unit, "CPUQuota="+cpu, "MemoryHigh="+memory).CombinedOutput()
+			if err != nil {
+				t.Fatalf("runtime resource limits: %v %.190s", err, out)
+			}
+		}
+		update("50%", "192M")
+		obj, err := exec.CommandContext(ctx, "/usr/bin/systemctl", "show", unit, "-p", "ControlGroup", "--value").Output()
+		cg := strings.TrimSpace(string(obj))
+		if err != nil || cg != "/system.slice/"+unit {
+			t.Fatal("unexpected service cgroup")
+		}
+		dir := filepath.Join("/sys/fs/cgroup", cg)
+		cpu := strings.Fields(string(read(t, filepath.Join(dir, "cpu.max"))))
+		if len(cpu) != 2 {
+			t.Fatal("missing CPU controller")
+		}
+		quota, qerr := strconv.ParseInt(cpu[0], 10, 64)
+		period, perr := strconv.ParseInt(cpu[1], 10, 64)
+		if qerr != nil || perr != nil || quota <= 0 || quota*2 != period ||
+			strings.TrimSpace(string(read(t, filepath.Join(dir, "memory.high")))) != "201326592" {
+			t.Fatal("unexpected cgroup quota or memory threshold")
+		}
+		t.Log("checked cgroup v2 CPUQuota=50% MemoryHigh=192M")
+		if out := c.cli("probe", "--wait"); !strings.Contains(out, "ACK → KEEP") {
+			t.Fatal("missing receipt with runtime limits")
+		}
+		update("", "infinity")
+	}
 	if out := c.cli("probe", "--wait"); !strings.Contains(out, "ACK → KEEP") {
 		t.Fatal("missing receipt")
 	}
-	probe := c.until("preserved source", func(v app.Snapshot) bool { return len(v.Probes) == 1 && v.Probes[0].Stage == "KEEP" }).Probes[0].File
+	probe := c.until("preserved source", func(v app.Snapshot) bool { return len(v.Probes) > 0 && v.Probes[0].Stage == "KEEP" }).Probes[0].File
 	c.cli("service", "restart")
 	if check().PID == first.PID {
 		t.Fatal("expected a new process")
