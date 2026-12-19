@@ -37,6 +37,8 @@ sent/
 .stfolder/
 .stversions/
 .monitorpilot-hold-*/
+.sfa-archive
+.sfa-hold-*
 .sfa-hold-*/
 .sfa-*/
 .partial-*

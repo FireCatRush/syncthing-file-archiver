@@ -28,18 +28,21 @@ type App struct {
 	identity          *transport.Identity
 	journal, translog *localfile.Log
 
-	op        sync.Mutex // serializes configuration and child lifecycle
-	p         profile.Profile
-	engine    *transport.Engine
-	stopWatch context.CancelFunc
-	workers   map[string]*worker
-	retryAt   time.Time
-	failures  int
-	revision  uint64
+	op             sync.Mutex // serializes configuration and child lifecycle
+	p              profile.Profile
+	engine         *transport.Engine
+	stopWatch      context.CancelFunc
+	workers        map[string]*worker
+	cleanupBlocked bool
+	retryAt        time.Time
+	failures       int
+	revision       uint64
 
 	mu          sync.RWMutex // readers of the dashboard never wait on a network operation
 	view        Snapshot
 	lastSuccess map[string]*Activity
+	kept        map[string]struct{}
+	keptOrder   []string
 }
 
 func (a *App) start() error {
@@ -89,6 +92,23 @@ func (a *App) close() {
 	a.translog.Close()
 }
 
+// Persist a legacy install's first successful archive check before creating
+// any worker. A failed save leaves the process unable to send receipts.
+func (a *App) prepareSaved() error {
+	if err := prepare(a.p, false); err != nil {
+		return err
+	}
+	if a.p.Role == profile.Server && !a.p.ArchiveBound {
+		p := a.p
+		p.ArchiveBound, p.Version = true, profile.BoundArchiveVersion
+		if err := p.Save(); err != nil {
+			return fmt.Errorf("未能保存归档盘绑定，已暂停回执：%w", err)
+		}
+		a.p = p
+	}
+	return nil
+}
+
 // A saved profile is the source of truth across crashes. An online server
 // changes its shares in one Syncthing API call without restarting other peers.
 func (a *App) configure(p profile.Profile) error {
@@ -111,6 +131,9 @@ func (a *App) configure(p profile.Profile) error {
 			return err
 		}
 	}
+	if p.Role == profile.Server {
+		p.ArchiveBound, p.Version = true, profile.BoundArchiveVersion
+	}
 	changeCleanup := p.Epoch != a.p.Epoch
 	if changeCleanup {
 		a.stopWorkers()
@@ -120,12 +143,25 @@ func (a *App) configure(p profile.Profile) error {
 		save = p.SaveCleanupOff
 	}
 	if err := save(); err != nil {
+		if disabling {
+			// Never resume the previous deletion policy after the operator
+			// asked to stop. Preserve it only for retrying the durable update.
+			a.cleanupBlocked = true
+			a.disconnect()
+			a.mu.Lock()
+			a.view.CleanupBlocked = true
+			a.mu.Unlock()
+			failure := fmt.Errorf("本次已暂停传输和清理，但关闭设置未保存。请检查工作区空间与权限并重试关闭，重启可能沿用旧设置：%w", err)
+			a.failed(failure)
+			return failure
+		}
 		if changeCleanup {
 			return errors.Join(err, a.syncWorkers(a.p))
 		}
 		return err
 	}
 	a.p = p
+	a.cleanupBlocked = false
 	if a.setupOnly {
 		return nil
 	}
@@ -190,6 +226,9 @@ func (a *App) act(cmd Action) (Result, error) {
 	p := a.p
 	p.Devices = append([]profile.Device(nil), p.Devices...)
 	server := p.Role == profile.Server
+	if a.cleanupBlocked && !(cmd.Kind == "cleanup" && !cmd.Enable || cmd.Kind == "open") {
+		return Result{}, errors.New("清理关闭设置未保存，传输暂停。请修复工作区并重试关闭清理")
+	}
 	empty := p.Mode == ""
 	switch cmd.Kind {
 	case "configure":
@@ -201,7 +240,7 @@ func (a *App) act(cmd Action) (Result, error) {
 			return Result{}, err
 		}
 		p.Archive = dir
-		p.ArchiveBound = true
+		p.ArchiveBound, p.Version = true, profile.BoundArchiveVersion
 		p.Mode = cmd.Mode
 		p.Address = strings.TrimSpace(cmd.Address)
 		return message("已建立服务端，请复制配对信息"), a.configure(p)
@@ -253,6 +292,7 @@ func (a *App) act(cmd Action) (Result, error) {
 		if err != nil {
 			return Result{}, err
 		}
+		a.trackProbe(name)
 		w.wake()
 		return Result{Message: "已创建 " + name + "，请等待归档回执", File: name}, nil
 	case "cleanup":
@@ -270,7 +310,7 @@ func (a *App) act(cmd Action) (Result, error) {
 				return Result{}, errors.New("启用后会删除本机原件，请输入 DELETE 确认")
 			}
 			p.Epoch = transfer.Token()
-			return message("仅本次开启后新登记的文件会在收到有效回执后清理"), a.configure(p)
+			return message("本次开启后新登记的文件（含目录中尚未登记的原件）会在回执与复核通过后永久删除"), a.configure(p)
 		}
 		p.Epoch = ""
 		return message("已关闭自动清理，保留现场原件"), a.configure(p)
@@ -306,14 +346,20 @@ func (a *App) act(cmd Action) (Result, error) {
 		if empty {
 			break
 		}
-		if err := prepare(p, false); err != nil {
-			return Result{}, err
-		}
-		if err := a.syncWorkers(p); err != nil {
-			return Result{}, err
-		}
+		// A replaced mount invalidates the old os.Root handles. Reopen every
+		// worker on an explicit reconnect, even when the device IDs match.
+		a.stopWorkers()
 		a.disconnect()
-		return message("已重新启动本机 Syncthing"), a.start()
+		if err := a.prepareSaved(); err != nil {
+			a.failed(err)
+			return Result{}, err
+		}
+		if err := a.syncWorkers(a.p); err != nil {
+			a.stopWorkers()
+			a.failed(err)
+			return Result{}, err
+		}
+		return message("已复核目录并重新启动本机 Syncthing"), a.start()
 	}
 	return Result{}, errors.New("当前角色或配置状态不支持这项操作")
 }

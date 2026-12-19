@@ -67,12 +67,15 @@ func doctor(role profile.Role) error {
 		if len(snap.Devices) == 0 {
 			problems = append(problems, errors.New("尚未添加现场设备"))
 		}
+		fmt.Println("下方按设备列表顺序编号，可用 status 在本机核对名称")
 		for i, d := range snap.Devices {
 			switch {
 			case d.Paused:
 				fmt.Printf("设备 %d 已暂停\n", i+1)
 			case !d.Connected:
 				problems = append(problems, fmt.Errorf("设备 %d 未连接，请核对配对和网络", i+1))
+			case d.Last.NeedsReview():
+				problems = append(problems, fmt.Errorf("设备 %d 最近一条记录需要核对（%s），请在本机查看 logs", i+1, d.Last.Stage))
 			case d.Error != "":
 				problems = append(problems, fmt.Errorf("设备 %d 同步异常，请检查目录和磁盘", i+1))
 			default:
@@ -81,6 +84,22 @@ func doctor(role profile.Role) error {
 		}
 	}
 	return errors.Join(problems...)
+}
+
+// NeedsReview keeps diagnostics and tray status consistent, including a
+// valid receipt whose local file was changed or missing during recheck.
+func (item *Activity) NeedsReview() bool {
+	if item == nil {
+		return false
+	}
+	switch item.Stage {
+	case "MISSING", "HOLD", "RETRY":
+		return true
+	case "KEEP":
+		return item.Detail != "" && item.Detail != "保留原件"
+	default:
+		return false
+	}
 }
 
 func recentLog() error {

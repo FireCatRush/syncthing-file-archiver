@@ -252,7 +252,14 @@ func (s *Sender) process(name, key, mark string) (bool, error) {
 	if !os.SameFile(st, after) || stamp(after) != mark || !after.Mode().IsRegular() {
 		return false, errors.New("读取期间文件发生变化")
 	}
-	h = Request{Version: 1, File: name, Size: st.Size(), SHA256: hash, Stamp: Hash(identity), Nonce: Token(), Epoch: s.epoch}
+	epoch := s.epoch
+	// Permissions, ACL inheritance, or a timestamp change can invalidate a
+	// local identity without producing a new file. Never turn a retained
+	// delivery into a deletion candidate by re-registering the same bytes.
+	if h.File == name && h.Size == st.Size() && h.SHA256 == hash && h.Epoch != epoch {
+		epoch = ""
+	}
+	h = Request{Version: 1, File: name, Size: st.Size(), SHA256: hash, Stamp: Hash(identity), Nonce: Token(), Epoch: epoch}
 	id, e = s.writeRequest(h)
 	if e == nil {
 		s.emit("QUEUED", id, name, h.Size, "已登记，等待服务端归档")

@@ -34,35 +34,40 @@ type DeviceState struct {
 	PendingSince time.Time           `json:"pendingSince,omitzero"`
 }
 type Snapshot struct {
-	Version     string        `json:"version"`
-	Runtime     string        `json:"runtime"`
-	Platform    string        `json:"platform"`
-	StartedAt   time.Time     `json:"startedAt"`
-	DiskWarning string        `json:"diskWarning,omitempty"`
-	Syncthing   string        `json:"syncthing"`
-	Role        profile.Role  `json:"role"`
-	ID          string        `json:"id"`
-	Mode        string        `json:"mode"`
-	Address     string        `json:"address"`
-	Invite      string        `json:"invite"`
-	Path        string        `json:"path"`
-	Engine      string        `json:"engine"`
-	Error       string        `json:"error,omitempty"`
-	Relay       bool          `json:"relay"`
-	Cleanup     bool          `json:"cleanup"`
-	HasReceipt  bool          `json:"hasReceipt"`
-	Free        uint64        `json:"free"`
-	Total       uint64        `json:"total"`
-	Devices     []DeviceState `json:"devices"`
-	Activity    []Activity    `json:"activity"`
+	PID            int             `json:"pid"`
+	Version        string          `json:"version"`
+	Runtime        string          `json:"runtime"`
+	Platform       string          `json:"platform"`
+	StartedAt      time.Time       `json:"startedAt"`
+	DiskWarning    string          `json:"diskWarning,omitempty"`
+	Syncthing      string          `json:"syncthing"`
+	Role           profile.Role    `json:"role"`
+	ID             string          `json:"id"`
+	Mode           string          `json:"mode"`
+	Address        string          `json:"address"`
+	Invite         string          `json:"invite"`
+	Path           string          `json:"path"`
+	Engine         string          `json:"engine"`
+	Error          string          `json:"error,omitempty"`
+	Relay          bool            `json:"relay"`
+	CleanupBlocked bool            `json:"cleanupBlocked,omitempty"`
+	Cleanup        bool            `json:"cleanup"`
+	HasReceipt     bool            `json:"hasReceipt"`
+	Free           uint64          `json:"free"`
+	Total          uint64          `json:"total"`
+	Devices        []DeviceState   `json:"devices"`
+	Probes         []ProbeProgress `json:"probes,omitempty"`
+	Activity       []Activity      `json:"activity"`
 }
 
 func (a *App) Snapshot() Snapshot {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	v := a.view
+	v.PID = os.Getpid()
 	v.Devices = append([]DeviceState{}, v.Devices...)
 	v.Activity = append([]Activity{}, v.Activity...)
+	v.Probes = append([]ProbeProgress(nil), v.Probes...)
 	return v
 }
 func (a *App) refresh(p profile.Profile) {
@@ -77,6 +82,7 @@ func (a *App) refresh(p profile.Profile) {
 	v.Address = p.Address
 	v.Invite = p.Invitation()
 	v.Cleanup = p.Epoch != ""
+	v.CleanupBlocked = false
 	v.Path = folderFor(p)
 	prev := map[string]DeviceState{}
 	for _, d := range v.Devices {
@@ -146,6 +152,11 @@ func (a *App) event(d profile.Device, e transfer.Event) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if item.ID != "" {
+		if item.Stage == "ACK" || item.Stage == "KEEP" {
+			if _, seen := a.kept[item.ID]; seen {
+				return
+			}
+		}
 		for _, previous := range a.view.Activity {
 			if previous.Stage == item.Stage && previous.ID == item.ID && previous.Device == d.Name {
 				return
@@ -166,6 +177,26 @@ func (a *App) event(d profile.Device, e transfer.Event) {
 	fmt.Printf("%s %-9s [%s] %q %s\n", e.Time.Format("15:04:05"), e.Stage, d.Name, e.File, e.Detail)
 }
 func (a *App) record(item Activity) {
+	for i := range a.view.Probes {
+		a.view.Probes[i].observe(item.Event)
+	}
+	// Reopening a worker rechecks old receipts. Rebuild the recent retained
+	// ID set from both logs, rather than just the visible dashboard rows.
+	// This index affects presentation only. It never authorizes deletion.
+	if item.Stage == "KEEP" && item.ID != "" {
+		if a.kept == nil {
+			a.kept = make(map[string]struct{})
+		}
+		if _, exists := a.kept[item.ID]; !exists {
+			const limit = 32768
+			if len(a.keptOrder) >= limit {
+				delete(a.kept, a.keptOrder[0])
+				a.keptOrder = a.keptOrder[1:]
+			}
+			a.kept[item.ID] = struct{}{}
+			a.keptOrder = append(a.keptOrder, item.ID)
+		}
+	}
 	if item.Stage == "ARCHIVED" || item.Stage == "ACK" {
 		if a.lastSuccess == nil {
 			a.lastSuccess = make(map[string]*Activity)
@@ -210,7 +241,9 @@ func printStatus(v Snapshot) {
 	}
 	fmt.Println("本机状态 ", map[string]string{"setup": "等待设置", "starting": "启动中", "ready": "运行中", "error": "异常"}[v.Engine])
 	if v.Role == profile.Client {
-		if v.Cleanup {
+		if v.CleanupBlocked {
+			fmt.Println("清理  本次已暂停，关闭设置尚未写入磁盘。重启前请重试 cleanup off")
+		} else if v.Cleanup {
 			fmt.Println("清理  已开启，仅本次开启后登记并收到有效回执的原件会被删除")
 		} else {
 			fmt.Println("清理  关闭，保留原件")

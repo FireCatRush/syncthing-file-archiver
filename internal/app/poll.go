@@ -26,13 +26,21 @@ func (a *App) ensure() {
 	if a.p.Mode == "" || a.ctx.Err() != nil {
 		return
 	}
+	if a.cleanupBlocked {
+		if !time.Now().Before(a.retryAt) {
+			p := a.p
+			p.Epoch = ""
+			_ = a.configure(p)
+		}
+		return
+	}
 	if a.engine != nil && (a.engine.Exited() || a.failures >= 4) {
 		a.disconnect()
 		a.phase("error", "本机 Syncthing 意外停止或没有响应，正在尝试恢复")
 		a.retryAt = time.Now().Add(5 * time.Second)
 	}
 	if a.engine == nil && !time.Now().Before(a.retryAt) {
-		if err := prepare(a.p, false); err != nil {
+		if err := a.prepareSaved(); err != nil {
 			a.failed(err)
 			return
 		}

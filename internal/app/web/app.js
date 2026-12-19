@@ -11,7 +11,8 @@ const stages = {
   QUEUED: "已登记", ARCHIVED: "已归档", ACK: "收到回执", KEEP: "保留原件",
   DELETED: "已删原件", RETRY: "待重试", MISSING: "原件缺失", HOLD: "待核对"
 };
-const warning = stage => ["RETRY", "MISSING", "HOLD"].includes(stage);
+const changedOriginal = e => e?.stage === "KEEP" && Boolean(e.detail) && e.detail !== "保留原件";
+const warning = e => ["RETRY", "MISSING", "HOLD"].includes(e?.stage) || changedOriginal(e);
 let current, confirmationAction, trial, toastTimer, pollController;
 let stopped = false, busy = false, manualPair = false;
 
@@ -151,7 +152,7 @@ function runInfo(v) {
   const modes = {
     desktop: ["用户后台", "退出托盘不会停止传输，注销 Windows 后会停止。完成配对后，右键托盘图标可设置「登录 Windows 后启动」。"],
     service: ["Windows 系统服务", "退出托盘或注销不会停止传输。如需停用，请在 Windows 服务管理器中停止此服务，或使用 service stop 命令。"],
-    systemd: ["Linux 系统服务", "关闭终端不影响服务。启动和停止由 systemd 管理。"],
+    systemd: ["systemd 服务", "关闭终端不影响服务。启动和停止由 systemd 管理。"],
     foreground: ["前台运行", "请保留启动终端。关闭终端可能停止传输。"]
   };
   const [mode, help] = modes[v.runtime] || modes.foreground;
@@ -229,7 +230,7 @@ function pairing(v, server, list, connected, canOpen) {
 
 function nextAction(v, server, list, connected, hasArchive) {
   // The last event describes an observation, not an exact live error count.
-  const issue = list.find(d => !d.paused && (d.error || warning(d.last?.stage)));
+  const issue = list.find(d => !d.paused && (d.error || warning(d.last)));
   let next = "";
   show("locateIssue", Boolean(issue));
   $("nextStep").classList.toggle("issue", Boolean(issue));
@@ -246,8 +247,8 @@ function nextAction(v, server, list, connected, hasArchive) {
       next = list.some(d => d.pending) ? "正在等待归档回执。同步到 100% 后还需核验归档，请保留原件。" :
         "已连接。请先发送一份测试文件，看到「收到回执」后核对服务端归档。";
     } else if (!connected && list.some(d => !d.paused) && $("pairDetail").hidden) {
-      next = v.mode === "relay" ? "等待对端上线。加入中继后还需两端完成配对并保持运行，请核对设备 ID 和外网访问。" :
-        "等待对端上线。请核对双方设备 ID、服务端内网地址和端口，确认两端程序都在运行。";
+      next = v.mode === "relay" ? "等待对端上线。加入中继后还需两端完成配对并保持运行，请核对设备 ID、外网访问以及服务端是否暂停了设备。" :
+        "等待对端上线。请确认服务端已添加设备且未暂停，核对配对 ID、内网地址和端口。";
     }
   }
   text("nextText", next);
@@ -288,11 +289,11 @@ function metrics(v, server, list, connected) {
 function cleanup(v, server) {
   show("cleanupPanel", !server);
   if (server) return;
-  text("cleanupState", v.cleanup ? "已开启" : "已关闭");
+  text("cleanupState", v.cleanupBlocked ? "已暂停" : v.cleanup ? "已开启" : "已关闭");
   $("cleanupState").className = "tag " + (v.cleanup ? "warn" : "dim");
-  text("cleanupBtn", v.cleanup ? "关闭清理" : "设置清理");
+  text("cleanupBtn", v.cleanupBlocked ? "重试关闭" : v.cleanup ? "关闭清理" : "设置清理");
   $("cleanupBtn").disabled = !v.cleanup && !v.hasReceipt;
-  text("cleanupHelp", v.cleanup ?
+  text("cleanupHelp", v.cleanupBlocked ? "关闭设置未保存。请修复工作区空间或权限后重试关闭，重启前务必确认已关闭。" : v.cleanup ?
     "仅本次开启后新登记的文件，在收到回执并复核通过后永久删除。重启后仍生效。" :
     v.hasReceipt ? "当前保留原件。核对服务端归档后，可按需开启清理，之前已登记的文件不会补删。" :
       "当前保留原件。先发送测试文件，收到第一份有效归档回执后才能开启。");
@@ -301,18 +302,20 @@ function cleanup(v, server) {
 function trackTrial(v, connected) {
   show("trial", Boolean(trial));
   if (!trial) return;
-  const item = v.activity?.find(e => e.file === trial.file);
+  const item = v.probes?.find(e => e.file === trial.file) || v.activity?.find(e => e.file === trial.file);
   if (item) trial.event = item;
   const stage = trial.event?.stage;
-  const complete = stage === "KEEP" || stage === "DELETED";
-  const done = complete ? 4 : stage === "ACK" ? 3 : stage === "QUEUED" ? 2 : 1;
+  const review = changedOriginal(trial.event);
+  const complete = !review && (stage === "KEEP" || stage === "DELETED");
+  const done = complete ? 4 : review || stage === "ACK" ? 3 : stage === "QUEUED" ? 2 : 1;
   text("trialFile", trial.file);
   text("trialArchive", done >= 3 ? "已归档" : "等待归档");
   text("trialOutcome", complete ? stages[stage] : "核对原件");
   for (const [i, el] of [...$("trialSteps").children].entries()) el.classList.toggle("done", i < done);
   const late = Date.now() - trial.started > 60000;
   let message;
-  if (warning(stage)) message = stages[stage] + " · " + trial.event.detail;
+  if (review) message = "已收到归档回执，原件需核对。" + trial.event.detail + "。请检查发送目录和独立归档。";
+  else if (warning(trial.event)) message = stages[stage] + " · " + trial.event.detail;
   else if (stage === "DELETED") message = "已收到归档回执，测试原件已删除。请到服务端核对独立归档。";
   else if (stage === "KEEP") message = "已收到归档回执，原件保留在发送目录。请打开服务端的归档目录核对文件。";
   else if (stage === "ACK") message = "已收到归档回执，请查看对应的原件处理记录。";
@@ -321,7 +324,7 @@ function trackTrial(v, connected) {
   else if (stage === "QUEUED") message = "已登记。同步完成后还要等待服务端校验并写入回执。";
   else message = "正在等待文件登记，通常需要几秒钟。";
   text("trialMessage", message);
-  $("trial").classList.toggle("attention", warning(stage) || (late && !complete));
+  $("trial").classList.toggle("attention", warning(trial.event) || (late && !complete));
 }
 
 // Reuse rows between refreshes so an expanded device, a selected ID and a
@@ -403,7 +406,7 @@ function devices(list, server, canOpen) {
     el(".toggle").dataset.button = "state" + index;
     el(".toggle").setAttribute("aria-label", toggle + " · " + d.name);
     set(".toggle", toggle);
-    const failed = d.last && warning(d.last.stage) ? "最近异常 · " + d.last.detail : "";
+    const failed = warning(d.last) ? "最近异常 · " + d.last.detail : "";
     const explanation = d.paused ? "" : d.error || failed;
     el(".errorline").hidden = !explanation;
     set(".errorline", explanation);
@@ -426,14 +429,14 @@ function activity(items, server) {
     const el = selector => row.querySelector(selector);
     const set = (sel, val) => setText(el(sel), val);
     const stage = item.stage;
-    const issue = warning(stage);
+    const issue = warning(item);
     el("time").dateTime = item.time;
     set("time", displayTime(item.time));
     el(".tag").className = "tag " + (issue ? "warn" : stage === "QUEUED" ? "dim" : "");
-    set(".tag", stages[stage] || stage);
+    set(".tag", changedOriginal(item) ? "原件待核对" : stages[stage] || stage);
     set(".file bdi", item.file || "同步目录");
     const receipt = stage === "KEEP" || stage === "DELETED";
-    const note = issue ? item.detail : receipt ? "已收到归档回执" : stage === "QUEUED" ? "等待归档回执" : "";
+    const note = changedOriginal(item) ? "已收到归档回执 · " + item.detail : issue ? item.detail : receipt ? "已收到归档回执" : stage === "QUEUED" ? "等待归档回执" : "";
     el(".recordHint").hidden = !note;
     set(".recordHint", note);
     const bytes = issue && !item.bytes ? "" : size(item.bytes || 0);

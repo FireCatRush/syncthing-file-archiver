@@ -5,9 +5,13 @@ package integration
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -69,6 +73,7 @@ func TestReleaseContents(t *testing.T) {
 	var manifest struct {
 		Version, Commit string
 		Programs        map[string]string `json:"programSHA256"`
+		Desktop         map[string]string `json:"desktopSHA256"`
 		Packages        map[string]string `json:"packageSHA256"`
 	}
 	raw := read(t, filepath.Join(root, "manifest.json"))
@@ -78,7 +83,53 @@ func TestReleaseContents(t *testing.T) {
 	if manifest.Version != archiver.Version || !strings.Contains(sums, bundle.Sum(raw)+"  manifest.json\n") {
 		t.Fatal("manifest mismatch")
 	}
+	wanted := map[string]bool{}
+	for _, target := range [][2]string{{"server", "windows-amd64"}, {"client", "windows-amd64"}, {"client", "linux-amd64"}, {"client", "linux-arm64"}} {
+		wanted[filename(target[0], target[1])] = true
+	}
+	if manifest.Commit != "dev" {
+		if !regexp.MustCompile("^[0-9a-f]{40}$").MatchString(manifest.Commit) {
+			t.Fatal("invalid commit id")
+		}
+		want := os.Getenv("SFA_EXPECT_COMMIT")
+		if want == "" {
+			if out, err := exec.Command("git", "rev-parse", "HEAD").Output(); err == nil {
+				want = strings.TrimSpace(string(out))
+			}
+		}
+		if want != "" && want != manifest.Commit {
+			t.Fatal("package does not match source revision", manifest.Commit, want)
+		}
+		wanted["syncthing-file-archiver-v"+archiver.Version+"-source.zip"] = true
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != len(wanted)+2 {
+			t.Fatal("release directory must contain only four runtime packages, source, manifest and checksum list")
+		}
+		for _, e := range entries {
+			if !e.Type().IsRegular() || !wanted[e.Name()] && e.Name() != "manifest.json" && e.Name() != "SHA256SUMS" {
+				t.Fatal("unexpected artifact", e.Name())
+			}
+		}
+	}
+	if len(manifest.Programs) != 4 || len(manifest.Desktop) != 2 || len(manifest.Packages) != len(wanted) {
+		t.Fatal("incorrect manifest inventory")
+	}
+	checksums := maps.Clone(manifest.Packages)
+	checksums["manifest.json"] = bundle.Sum(raw)
+	var expectedSums strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(checksums)) {
+		expectedSums.WriteString(checksums[name] + "  " + name + "\n")
+	}
+	if sums != expectedSums.String() {
+		t.Fatal("SHA256SUMS does not match the exact manifest inventory")
+	}
 	for name, digest := range manifest.Packages {
+		if !wanted[name] {
+			t.Fatal("unknown package", name)
+		}
 		if !filepath.IsLocal(name) || filepath.Base(name) != name || bundle.Sum(read(t, filepath.Join(root, name))) != digest ||
 			!strings.Contains(sums, digest+"  "+name+"\n") {
 			t.Fatal("bad package checksum", name)
@@ -96,6 +147,18 @@ func TestReleaseContents(t *testing.T) {
 			files := unpack(t, name)
 			expected := []string{"LICENSE", "VERSION", "THIRD_PARTY_NOTICES.md", "README.md", "TROUBLESHOOTING.md", start, role + exe,
 				"vendor/README.txt", "vendor/AUTHORS.txt", "vendor/LICENSE.txt", "vendor/release.sig", "vendor/syncthing" + exe, "licenses/syncthing.json", "licenses/go-LICENSE.txt"}
+			if exe == "" {
+				expected = append(expected, "install.sh")
+			} else {
+				expected = append(expected, "SFA.exe", "WINDOWS.md", "开始使用.txt")
+				guide := files[prefix+"开始使用.txt"].Data
+				if !bytes.HasPrefix(guide, []byte{0xef, 0xbb, 0xbf}) || !bytes.Contains(guide, []byte("SFA.exe")) || !bytes.Contains(guide, []byte("\r\n")) {
+					t.Fatal("missing or invalid quick start file")
+				}
+				if bundle.Sum(files[prefix+"SFA.exe"].Data) != manifest.Desktop[name] {
+					t.Fatal("desktop digest mismatch")
+				}
+			}
 			if len(files) != len(expected) {
 				t.Fatal("unexpected release contents", len(files))
 			}
@@ -111,12 +174,12 @@ func TestReleaseContents(t *testing.T) {
 				t.Fatal("outdated deployment instructions")
 			}
 			if exe == "" {
-				for _, p := range []string{role, "vendor/syncthing", start} {
+				for _, p := range []string{role, "vendor/syncthing", start, "install.sh"} {
 					if !files[prefix+p].Executable {
 						t.Fatal("not executable", p)
 					}
 				}
-				if bytes.Contains(files[prefix+start].Data, []byte{'\r'}) {
+				if bytes.Contains(files[prefix+start].Data, []byte{'\r'}) || bytes.Contains(files[prefix+"install.sh"].Data, []byte{'\r'}) {
 					t.Fatal("wrong line endings")
 				}
 			} else if !bytes.Contains(files[prefix+start].Data, []byte("\r\n")) {
@@ -133,7 +196,7 @@ func TestReleaseContents(t *testing.T) {
 	if manifest.Commit != "dev" {
 		version := "syncthing-file-archiver-v" + archiver.Version
 		source := unpack(t, version+"-source.zip")
-		for _, path := range []string{"VERSION", "go.mod", "LICENSE", "cmd/client/main.go", "cmd/server/main.go", ".github/workflows/release.yml", "docs/releases/v" + archiver.Version + ".md"} {
+		for _, path := range []string{"VERSION", "go.mod", "LICENSE", "cmd/client/main.go", "cmd/server/main.go", ".github/workflows/release.yml", "docs/releases/v" + archiver.Version + ".md", "docs/validation/v3/rc.3.md", "cmd/sfa-desktop/main_windows.go", "deploy/linux/install.sh", "docs/windows-background.md"} {
 			if len(source[version+"/"+path].Data) == 0 {
 				t.Fatal("missing source", path)
 			}

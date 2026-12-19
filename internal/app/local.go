@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"time"
 
 	"syncthing-file-archiver/internal/profile"
 	"syncthing-file-archiver/internal/transport"
@@ -31,6 +32,9 @@ func LocalAction(role profile.Role, cmd Action) (Result, error) {
 	var result Result
 	if err == nil {
 		err = s.request(&cmd, &result)
+		if err == nil && cmd.Kind == "stop" {
+			err = waitStopped(45 * time.Second)
+		}
 	}
 	return result, err
 }

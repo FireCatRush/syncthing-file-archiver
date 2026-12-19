@@ -19,7 +19,7 @@ const (
 )
 
 func serverProfile(path string) profile.Profile {
-	return profile.Profile{Version: 3, Self: rootID, Role: profile.Server, Mode: "relay", Archive: path, ArchiveBound: true}
+	return profile.Profile{Version: profile.BoundArchiveVersion, Self: rootID, Role: profile.Server, Mode: "relay", Archive: path, ArchiveBound: true}
 }
 func clientProfile(path string) profile.Profile {
 	return profile.Profile{Version: 3, Self: edgeID, Role: profile.Client, Mode: "relay", Source: path, Devices: []profile.Device{{ID: rootID, Name: "服务端"}}}

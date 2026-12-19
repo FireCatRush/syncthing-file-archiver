@@ -26,6 +26,11 @@ const (
 )
 const Config = "state/profile.json"
 
+// Earlier readers ignore unknown fields. They must reject a bound archive
+// instead of silently sending acknowledgements from their default Archive.
+// The on-wire invitation and folder protocol remain SFA3.
+const BoundArchiveVersion = 4
+
 type Device struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
@@ -179,7 +184,11 @@ func (p Profile) Validate() error {
 	return nil
 }
 func (p Profile) validateStored() error {
-	if p.Version != 3 || (p.Role != Client && p.Role != Server) {
+	version := 3
+	if p.Role == Server && p.ArchiveBound {
+		version = BoundArchiveVersion
+	}
+	if p.Version != version || (p.Role != Client && p.Role != Server) {
 		return errors.New("不支持的版本或角色")
 	}
 	if id, e := NormalizeID(p.Self); e != nil || id != p.Self {

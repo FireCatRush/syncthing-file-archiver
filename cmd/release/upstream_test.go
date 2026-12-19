@@ -42,7 +42,7 @@ func TestSourceInventory(t *testing.T) {
 			t.Error("unexpected exclusion", path)
 		}
 	}
-	for _, path := range []string{"releases/v1/secret", "test/state/a", "ops/Archive/result", "backup/session.json", "test/transport.log.1", "ops/key.pem", "bin/app.exe", "client/.stignore", "state/syncthing/config.xml"} {
+	for _, path := range []string{"releases/v1/secret", "test/state/a", "ops/Archive/result", "backup/session.json", "test/transport.log.1", "ops/key.pem", "bin/app.exe", "client/.stignore", "data/.sfa-archive", "data/.sfa-hold-abcdef", "state/syncthing/config.xml"} {
 		if !sensitive.MatchString(path) {
 			t.Error("sensitive source not rejected", path)
 		}

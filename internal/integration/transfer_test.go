@@ -63,10 +63,24 @@ func install(t *testing.T, role string, files bundle.Files) *instance {
 	return i
 }
 
+// Optional local ARM64 execution on a Linux x64 test host. Use a dedicated,
+// trusted tools directory. Both the client and its official Syncthing child
+// run via PRoot/QEMU. No binfmt registration or elevated access is needed.
+func (i *instance) command(ctx context.Context, exe string, args ...string) *exec.Cmd {
+	tools := os.Getenv("SFA_ARM_TOOLS")
+	if i.role != "client" || tools == "" {
+		return exec.CommandContext(ctx, exe, args...)
+	}
+	cmd := exec.CommandContext(ctx, filepath.Join(tools, "usr/bin/proot"), append([]string{"-q", filepath.Join(tools, "usr/bin/qemu-aarch64-static"), exe}, args...)...)
+	cmd.Env = append(os.Environ(), "LD_LIBRARY_PATH="+filepath.Join(tools, "usr/lib/x86_64-linux-gnu"))
+	cmd.Dir = i.dir
+	return cmd
+}
+
 func (i *instance) run(args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 135*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, i.exe, args...)
+	cmd := i.command(ctx, i.exe, args...)
 	b, e := cmd.CombinedOutput()
 	return strings.TrimSpace(string(b)), e
 }
@@ -132,7 +146,7 @@ func (i *instance) start(args ...string) app.Snapshot {
 	if i.role == "client" && runtime.GOOS == "linux" {
 		exe = filepath.Join(i.dir, "start.sh")
 	}
-	cmd := exec.Command(exe, append([]string{"--headless"}, args...)...)
+	cmd := i.command(context.Background(), exe, append([]string{"--headless"}, args...)...)
 	i.log.Reset()
 	cmd.Stdout = &i.log
 	cmd.Stderr = &i.log
@@ -182,6 +196,18 @@ func TestDelivery(t *testing.T) {
 	listener.Close()
 	clients := nativeFiles(t, "client")
 	servers := clients
+	if tools := os.Getenv("SFA_ARM_TOOLS"); tools != "" {
+		if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || !filepath.IsAbs(tools) {
+			t.Fatal("emulation requires Linux x64 and an absolute SFA_ARM_TOOLS path")
+		}
+		for _, name := range []string{"proot", "qemu-aarch64-static"} {
+			if !exists(filepath.Join(tools, "usr/bin", name)) {
+				t.Fatal("emulator missing", name)
+			}
+		}
+		t.Log("Testing the ARM64 client package on a Linux x64 host via PRoot and QEMU")
+		clients = unpack(t, filename("client", "linux-arm64"))
+	}
 	if runtime.GOOS == "windows" {
 		servers = nativeFiles(t, "server")
 	}
@@ -197,7 +223,9 @@ func TestDelivery(t *testing.T) {
 		t.Fatal("cleanup before receipt", out)
 	}
 	s.cli("add", x.ID, "站点-A")
-	a.cli("probe")
+	if out := a.cli("probe", "--wait"); !strings.Contains(out, "ACK → KEEP") {
+		t.Fatal("probe did not confirm retention", out)
+	}
 	first := a.until("probe ACK", func(v app.Snapshot) bool { return v.HasReceipt })
 	probe := ""
 	for _, item := range first.Activity {
@@ -220,6 +248,9 @@ func TestDelivery(t *testing.T) {
 		t.Fatal("bad confirmation accepted", out)
 	}
 	a.cli("cleanup", "on", "--confirm", "DELETE")
+	if out := a.cli("probe", "--wait"); !strings.Contains(out, "ACK → DELETED") || strings.Contains(out, probe) {
+		t.Fatal("probe did not confirm deletion for the correct file", out)
+	}
 	s.cli("pause", x.ID)
 	s.until("paused", func(v app.Snapshot) bool {
 		return v.Devices[0].Paused && !v.Devices[0].Connected && v.Devices[1].Connected

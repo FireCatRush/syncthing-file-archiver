@@ -25,29 +25,47 @@ func hasMarker(path string) (bool, error) {
 	return err == nil, err
 }
 
-// Check both directions. In particular, a network loopback trial may run
-// a client and a server on the same machine. A nested archive would be
-// submitted forever, and a nested application could expose private state.
-func checkSeparation(p profile.Profile, initial bool) error {
-	root := folderFor(p)
+// Check the installation itself before we create private keys, session
+// credentials or logs. A portable package may be inside someone else's Drop
+// even when the configured source and archive both live elsewhere.
+func checkInstallation() error {
+	base, err := filepath.Abs(".")
+	if err != nil {
+		return err
+	}
+	base, err = filepath.EvalSymlinks(base)
+	if err != nil {
+		return err
+	}
+	return checkAncestors(base, "")
+}
+
+// Allow only the selected data root's own markers and this installation's
+// private state. Walk past the application directory all the way to the
+// volume root. SameFile handles Windows 8.3 aliases and different casing.
+func checkAncestors(root string, role profile.Role) error {
 	base, err := os.Stat(".")
 	if err != nil {
 		return err
 	}
 	for dir := root; ; dir = filepath.Dir(dir) {
-		// On Windows TEMP commonly contains an 8.3 alias (RUNNER~1).
-		// The canonical spelling may differ from the launch directory.
-		if dir != root {
-			if st, e := os.Stat(dir); e == nil && os.SameFile(base, st) {
-				break
-			}
-		}
 		var markers []string
-		if dir != root || p.Role != profile.Client {
+		if dir != root || role != profile.Client {
 			markers = append(markers, ".stignore", ".stfolder")
 		}
-		if dir != root || p.Role != profile.Server {
+		if dir != root || role != profile.Server {
 			markers = append(markers, archiveMarker)
+		}
+		st, err := os.Stat(dir)
+		if err != nil {
+			return err
+		}
+		if os.SameFile(st, base) {
+			if dir == root && role != "" {
+				return errOverlap
+			}
+		} else {
+			markers = append(markers, "state/active.lock", "state/profile.json", "state/session.json")
 		}
 		for _, name := range markers {
 			exists, err := hasMarker(filepath.Join(dir, name))
@@ -58,17 +76,16 @@ func checkSeparation(p profile.Profile, initial bool) error {
 				return errOverlap
 			}
 		}
-		// An instance's own state directory is private, including before
-		// pairing. A different portable installation must remain private too.
-		if _, err := os.Lstat(filepath.Join(dir, "state", "active.lock")); err == nil {
-			return errOverlap
-		}
-		if _, err := os.Lstat(filepath.Join(dir, "state", "profile.json")); err == nil {
-			return errOverlap
-		}
 		if filepath.Dir(dir) == dir {
-			break
+			return nil
 		}
+	}
+}
+
+func checkSeparation(p profile.Profile, initial bool) error {
+	root := folderFor(p)
+	if err := checkAncestors(root, p.Role); err != nil {
+		return err
 	}
 	if p.Role != profile.Client || !initial {
 		return nil

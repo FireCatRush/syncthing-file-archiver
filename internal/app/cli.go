@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -21,27 +20,13 @@ import (
 	"syncthing-file-archiver/internal/upstream"
 )
 
-func Run(role profile.Role) {
-	path, err := os.Executable()
-	if err == nil {
-		err = os.Chdir(filepath.Dir(path))
-	}
-	if err == nil {
-		err = run(role, os.Args[1:])
-	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "未完成", err)
-		os.Exit(1)
-	}
-}
-
 func usage(role profile.Role) {
 	fmt.Printf("Syncthing File Archiver %s · Syncthing %s\n", Version, upstream.Locked.Version)
 	if role == profile.Client {
 		fmt.Println(`client [--invite 配对信息] [--source 成品目录绝对路径] [--headless]
 client setup [--invite 配对信息] [--source 成品目录绝对路径]    只配置，不启动
-client probe                         写入一个无业务数据的测试文件
-client cleanup on --confirm DELETE   收到首个回执后开启清理
+client probe [--wait]                发送无业务数据的样例，可等待本份回执和原件结果
+client cleanup on --confirm DELETE   允许永久删除开启后登记的原件，含目录中尚未登记的成品
 client cleanup off                    保留原件`)
 	} else {
 		fmt.Println(`server [--mode relay | --mode direct --address 内网IPv4:端口] [--archive 归档目录绝对路径] [--headless]
@@ -50,11 +35,17 @@ server add 设备ID 名称
 server pause 设备ID
 server resume 设备ID`)
 	}
-	fmt.Printf("%s id | status [--json] | doctor | logs | reconnect | stop | version\n", role)
+	fmt.Printf("%s id | status [--json] | doctor | logs | reconnect | stop | version\n%[1]s service help  查看后台服务命令\n", role)
 }
 
-func run(role profile.Role, args []string) error {
-	return runWithContext(context.Background(), role, args, "foreground")
+func RunCLI(role profile.Role, args []string) error {
+	return RunCLIWithGuard(role, args, nil)
+}
+
+// RunCLIWithGuard checks host ownership only for a new foreground owner.
+// Read-only commands and reopening an existing session stay available.
+func RunCLIWithGuard(role profile.Role, args []string, guard func() error) error {
+	return runWithContext(context.Background(), role, args, "foreground", guard)
 }
 
 // RunManaged serves one instance in the managed process. The launcher
@@ -63,13 +54,13 @@ func run(role profile.Role, args []string) error {
 func RunManaged(ctx context.Context, role profile.Role, mode string) error {
 	switch mode {
 	case "desktop", "service", "systemd":
-		return runWithContext(ctx, role, []string{"--headless"}, mode)
+		return runWithContext(ctx, role, []string{"--headless"}, mode, nil)
 	default:
 		return errors.New("未知的后台启动方式")
 	}
 }
 
-func runWithContext(parent context.Context, role profile.Role, args []string, mode string) error {
+func runWithContext(parent context.Context, role profile.Role, args []string, mode string, guard func() error) error {
 	idOnly, setupOnly := false, false
 	if len(args) > 0 {
 		switch args[0] {
@@ -123,7 +114,10 @@ func runWithContext(parent context.Context, role profile.Role, args []string, mo
 	if setupOnly {
 		*headless = true
 	}
-	if err := directory("state"); err != nil {
+	if err := checkInstallation(); err != nil {
+		return fmt.Errorf("请将程序解压到独立的本地目录，避免同步私有状态：%w", err)
+	}
+	if err := transport.MakeState(); err != nil {
 		return err
 	}
 	lock, err := transport.Acquire()
@@ -150,6 +144,11 @@ func runWithContext(parent context.Context, role profile.Role, args []string, mo
 		return nil
 	}
 	defer lock.Close()
+	if guard != nil && !idOnly && !setupOnly {
+		if err = guard(); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if mode == "systemd" || mode == "service" {
@@ -213,7 +212,7 @@ func runWithContext(parent context.Context, role profile.Role, args []string, mo
 			if _, err = a.act(initial); err != nil {
 				return err
 			}
-		} else if err = prepare(a.p, false); err != nil {
+		} else if err = a.prepareSaved(); err != nil {
 			return err
 		}
 		fmt.Println("配置已保存，尚未启动传输。")
@@ -287,7 +286,9 @@ func control(role profile.Role, args []string) error {
 	kind := args[0]
 	switch {
 	case kind == "status" && (len(args) == 1 || len(args) == 2 && args[1] == "--json"):
-	case len(args) == 1 && (kind == "stop" || kind == "reconnect" || kind == "probe" && role == profile.Client):
+	case kind == "probe" && role == profile.Client && (len(args) == 1 || len(args) == 2 && args[1] == "--wait"):
+		cmd.Kind = kind
+	case len(args) == 1 && (kind == "stop" || kind == "reconnect"):
 		cmd.Kind = kind
 	case kind == "add" && role == profile.Server && len(args) == 3:
 		cmd = Action{Kind: kind, ID: args[1], Name: args[2]}
@@ -324,13 +325,28 @@ func control(role profile.Role, args []string) error {
 		return err
 	}
 	fmt.Println(result.Message)
+	if kind == "probe" && len(args) == 2 {
+		return s.waitProbe(result.File, 2*time.Minute)
+	}
 	if kind == "stop" {
-		for range 100 {
-			if _, err = os.Stat(sessionPath); os.IsNotExist(err) {
-				break
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
+		return waitStopped(45 * time.Second)
 	}
 	return nil
+}
+
+// The local HTTP endpoint exits before workers and the child process. Wait
+// for the exclusive lock as well so the next launch can take ownership.
+func waitStopped(timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		if _, err := os.Stat(sessionPath); os.IsNotExist(err) {
+			if lock, err := transport.Acquire(); err == nil {
+				return lock.Close()
+			}
+		}
+		if time.Now().After(deadline) {
+			return errors.New("仍在停止或有另一实例占用，请稍后核对状态，暂勿替换程序")
+		}
+		time.Sleep(80 * time.Millisecond)
+	}
 }

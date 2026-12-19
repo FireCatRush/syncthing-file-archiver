@@ -21,6 +21,7 @@ import (
 	"syncthing-file-archiver/internal/bundle"
 	"syncthing-file-archiver/internal/localfile"
 	"syncthing-file-archiver/internal/upstream"
+	"syncthing-file-archiver/internal/winresource"
 )
 
 type target struct{ role, platform string }
@@ -38,6 +39,7 @@ type manifest struct {
 	Go        string            `json:"go"`
 	Syncthing upstream.Manifest `json:"syncthing"`
 	Programs  map[string]string `json:"programSHA256"`
+	Desktop   map[string]string `json:"desktopSHA256"`
 	Packages  map[string]string `json:"packageSHA256"`
 }
 
@@ -82,7 +84,7 @@ func run(cache, out string, preview, offline, prepare bool) error {
 	if prepare {
 		return nil
 	}
-	m := manifest{Version: archiver.Version, Commit: "dev", Go: runtime.Version(), Syncthing: upstream.Locked, Programs: map[string]string{}, Packages: map[string]string{}}
+	m := manifest{Version: archiver.Version, Commit: "dev", Go: runtime.Version(), Syncthing: upstream.Locked, Programs: map[string]string{}, Desktop: map[string]string{}, Packages: map[string]string{}}
 	if preview {
 		if out != "" {
 			return errors.New("preview cannot use -out")
@@ -112,6 +114,9 @@ func run(cache, out string, preview, offline, prepare bool) error {
 		}
 		assets[name] = data
 		m.Programs[name] = program
+		if desktop, ok := files["SFA.exe"]; ok {
+			m.Desktop[name] = bundle.Sum(desktop.Data)
+		}
 		fmt.Println("Built", name)
 	}
 	if !preview {
@@ -198,7 +203,31 @@ func source(commit string) ([]byte, error) {
 	return files.Encode("syncthing-file-archiver-"+tag, ".zip")
 }
 
-var sensitive = regexp.MustCompile(`(?i)^(releases|tools/go)(/|$)|(^|/)(state|drop|archive|spool|receipts|build|backups|vendor|\.git)(/|$)|\.(exe|key|pem|log(\.1)?|pkt|pfx|zip|bundle)$|(^|/)((profile|session|pair)\.json|config\.xml|\.env|\.stignore)$`)
+var sensitive = regexp.MustCompile(`(?i)^(releases|tools/go)(/|$)|(^|/)(state|drop|archive|spool|receipts|build|backups|vendor|\.git)(/|$)|\.(exe|key|pem|log(\.1)?|pkt|pfx|zip|bundle)$|(^|/)((profile|session|pair)\.json|config\.xml|\.env|\.stignore|\.sfa-archive|\.sfa-hold-[^/]*)$`)
+
+// Keep executable resources out of the checkout. A fixed module path and
+// relative replacement make this independent of the random scratch path.
+func desktopSource(scratch string) (string, error) {
+	dir := filepath.Join(scratch, "desktop")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	main, err := os.ReadFile("cmd/sfa-desktop/main_windows.go")
+	if err != nil {
+		return "", err
+	}
+	data, err := winresource.Build(archiver.Version)
+	if err != nil {
+		return "", err
+	}
+	module := []byte("module syncthing-file-archiver/cmd/sfa-desktop-build\n\ngo 1.27\n\nrequire syncthing-file-archiver v0.0.0\nreplace syncthing-file-archiver => ../../..\n")
+	for name, raw := range map[string][]byte{"go.mod": module, "main_windows.go": main, "app_windows_amd64.syso": data} {
+		if err = os.WriteFile(filepath.Join(dir, name), raw, 0600); err != nil {
+			return "", err
+		}
+	}
+	return dir, nil
+}
 
 func assemble(t target, files bundle.Files, scratch, commit string) (string, []byte, string, error) {
 	goos, arch, _ := strings.Cut(t.platform, "-")
@@ -215,10 +244,27 @@ func assemble(t target, files bundle.Files, scratch, commit string) (string, []b
 	if runtime.GOOS == "windows" {
 		goexe += ".exe"
 	}
-	cmd := exec.Command(goexe, "build", "-trimpath", "-buildvcs=false", "-ldflags", "-s -w -X syncthing-file-archiver/internal/app.Commit="+commit, "-o", program, "./cmd/"+t.role)
-	cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+arch, "GOAMD64=v1", "GOARM64=v8.0", "CGO_ENABLED=0", "GOTOOLCHAIN=local", "GOPROXY=off", "GOWORK=off", "GOFLAGS=", "GOENV=off")
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
+	build := func(pkg, dest, options string) error {
+		dir, target := ".", "./cmd/"+pkg
+		if pkg == "sfa-desktop" {
+			var err error
+			dir, err = desktopSource(scratch)
+			if err != nil {
+				return err
+			}
+			dest, err = filepath.Abs(dest)
+			if err != nil {
+				return err
+			}
+			target = "."
+		}
+		cmd := exec.Command(goexe, "build", "-trimpath", "-buildvcs=false", "-ldflags", "-s -w -X syncthing-file-archiver/internal/app.Commit="+commit+options, "-o", dest, target)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+arch, "GOAMD64=v1", "GOARM64=v8.0", "CGO_ENABLED=0", "GOTOOLCHAIN=local", "GOPROXY=off", "GOWORK=off", "GOFLAGS=", "GOENV=off")
+		cmd.Stderr = os.Stderr
+		return cmd.Run()
+	}
+	if err := build(t.role, program, ""); err != nil {
 		return "", nil, "", err
 	}
 	data, err := os.ReadFile(program)
@@ -226,23 +272,45 @@ func assemble(t target, files bundle.Files, scratch, commit string) (string, []b
 		return "", nil, "", err
 	}
 	files[exe] = bundle.Entry{Data: data, Executable: true}
-	for dest, src := range map[string]string{
+	if goos == "windows" {
+		gui := filepath.Join(scratch, root+"-SFA.exe")
+		if err := build("sfa-desktop", gui, " -H=windowsgui"); err != nil {
+			return "", nil, "", err
+		}
+		b, err := os.ReadFile(gui)
+		if err != nil {
+			return "", nil, "", err
+		}
+		files["SFA.exe"] = bundle.Entry{Data: b, Executable: true}
+	}
+	content := map[string]string{
 		start: script, "README.md": "docs/" + t.role + "/" + t.platform + "/README.md",
 		"LICENSE": "LICENSE", "THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
 		"licenses/go-LICENSE.txt": "third_party/go/LICENSE.txt",
 		"licenses/syncthing.json": "internal/upstream/syncthing.json",
 		"TROUBLESHOOTING.md":      "docs/TROUBLESHOOTING.md",
 		"VERSION":                 "VERSION",
-	} {
+	}
+	if goos == "linux" {
+		content["install.sh"] = "deploy/linux/install.sh"
+	} else {
+		content["WINDOWS.md"] = "docs/windows-background.md"
+		content["开始使用.txt"] = "deploy/windows/" + t.role + "-first.txt"
+	}
+	for dest, src := range content {
 		b, e := os.ReadFile(filepath.FromSlash(src))
 		if e != nil {
 			return "", nil, "", e
 		}
 		b = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
-		if dest == "Start.cmd" {
+		if dest == "Start.cmd" || dest == "开始使用.txt" {
 			b = bytes.ReplaceAll(b, []byte("\n"), []byte("\r\n"))
 		}
-		files[dest] = bundle.Entry{Data: b, Executable: dest == "start.sh"}
+		if dest == "开始使用.txt" {
+			// The BOM keeps the short desktop guide readable in older Notepad.
+			b = append([]byte{0xef, 0xbb, 0xbf}, b...)
+		}
+		files[dest] = bundle.Entry{Data: b, Executable: strings.HasSuffix(dest, ".sh")}
 	}
 	raw, err := files.Encode(root, ext)
 	return root + "-" + tag + ext, raw, bundle.Sum(data), err

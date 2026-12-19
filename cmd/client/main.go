@@ -1,8 +1,8 @@
 package main
 
 import (
-	"syncthing-file-archiver/internal/app"
+	"syncthing-file-archiver/internal/entry"
 	"syncthing-file-archiver/internal/profile"
 )
 
-func main() { app.Run(profile.Client) }
+func main() { entry.Run(profile.Client) }
