@@ -254,7 +254,14 @@ func (h *hostedService) verifyAccess(installed bool) {
 	h.t.Helper()
 	h.acl(`
 function Assert-ServiceGrant([string]$target, [int]$expected) {
-    $rules = (Get-Acl -LiteralPath $target).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+    # Do not depend on module discovery when launched from PowerShell Core.
+    $path = [IO.Path]::GetFullPath([IO.Path]::Combine($env:SFA_HOST_DIR, $target))
+    if ([IO.Directory]::Exists($path)) {
+        $acl = [IO.Directory]::GetAccessControl($path)
+    } else {
+        $acl = [IO.File]::GetAccessControl($path)
+    }
+    $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
     $mask = 0
     foreach ($rule in $rules) {
         if ($rule.IdentityReference.Value -eq $env:SFA_HOST_ACL_SID) {
