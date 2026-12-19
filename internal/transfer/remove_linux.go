@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -44,7 +45,7 @@ func regular(st os.FileInfo) bool {
 // F_SETLEASE sets FASYNC on its open file description. Older OverlayFS
 // kernels reject reads through that description with EIO. Use a separate
 // open (not dup) for hashing and verify it is the very file under lease.
-func digestUnderLease(parent *os.Root, name string, pinned os.FileInfo) (string, error) {
+func digestUnderLease(ctx context.Context, parent *os.Root, name string, pinned os.FileInfo) (string, error) {
 	reader, err := parent.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return "", err
@@ -62,7 +63,7 @@ func digestUnderLease(parent *os.Root, name string, pinned os.FileInfo) (string,
 	if !regular(st) || !regular(entry) || !os.SameFile(pinned, st) || !os.SameFile(st, entry) || stamp(st) != stamp(pinned) {
 		return "", errors.New("复核时文件已替换或发生变化")
 	}
-	return digest(reader)
+	return digest(ctx, reader)
 }
 
 func (s *Sender) removeExact(local string, h Request, key, id string) (bool, string, error) {
@@ -100,7 +101,7 @@ func (s *Sender) removeExact(local string, h Request, key, id string) (bool, str
 	if e = readLease(f); e != nil {
 		return false, "", e
 	}
-	hash, e := digestUnderLease(parent, name, pinned)
+	hash, e := digestUnderLease(s.run, parent, name, pinned)
 	if e != nil {
 		return false, "", fmt.Errorf("已收到归档回执，清理前复核失败，保留原件并重试（%w）", e)
 	}

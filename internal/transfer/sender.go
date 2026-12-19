@@ -43,14 +43,22 @@ func checkName(name string) (string, error) {
 	return filepath.Localize(name)
 }
 
+// Keep a single observation per path, keyed like the durable request.
+// Rebuild it only from the current walk. This cache never authorizes cleanup.
+type observation struct {
+	mark string
+	done bool
+}
+
 type Sender struct {
 	*Channel
-	root      *os.Root
-	owner     string
-	epoch     string
-	last      map[string]string
-	completed map[string]string
-	run       context.Context // reconciliation and cleanup run on the same worker
+	root  *os.Root
+	owner string
+	epoch string
+	last  map[string]observation
+	run   context.Context // reconciliation and cleanup run on the same worker
+	// Optional owner veto. It can only stop deletion, never authorize it.
+	CleanupPaused func() bool
 }
 
 func (q *Channel) NewSender(source, epoch, owner string) (*Sender, error) {
@@ -61,7 +69,7 @@ func (q *Channel) NewSender(source, epoch, owner string) (*Sender, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Sender{Channel: q, root: root, owner: owner, last: map[string]string{}, completed: map[string]string{}}
+	s := &Sender{Channel: q, root: root, owner: owner, last: map[string]observation{}}
 	s.SetEpoch(epoch)
 	return s, nil
 }
@@ -100,14 +108,16 @@ func (s *Sender) Probe() (string, error) {
 // The client stores small requests only. The producer keeps each immutable
 // file under a unique name until the server acknowledges its archive.
 func (s *Sender) Reconcile(ctx context.Context) (pending int, again bool) {
+	if ctx.Err() != nil {
+		return 0, false
+	}
 	if err := s.checkDrop(); err != nil {
 		s.retry("", err)
 		return 0, true
 	}
 	s.run = ctx
 	defer func() { s.run = nil }()
-	next := map[string]string{}
-	present := map[string]bool{}
+	next := make(map[string]observation, len(s.last))
 	incomplete := false
 	err := fs.WalkDir(s.root.FS(), ".", func(name string, d fs.DirEntry, e error) error {
 		if ctx.Err() != nil {
@@ -135,7 +145,7 @@ func (s *Sender) Reconcile(ctx context.Context) (pending int, again bool) {
 			return nil
 		}
 		key := requestKey(name)
-		present[key] = true
+
 		st, e := d.Info()
 		if e != nil {
 			incomplete = true
@@ -147,23 +157,28 @@ func (s *Sender) Reconcile(ctx context.Context) (pending int, again bool) {
 			return nil
 		}
 		mark := stamp(st)
-		next[name] = mark
-		if s.last[name] != mark || time.Since(st.ModTime()) < 3*time.Second {
+		old := s.last[key]
+		next[key] = observation{mark: mark}
+		if old.mark != mark || time.Since(st.ModTime()) < 3*time.Second {
 			// An observation is not a new delivery. Reopening a worker after
 			// a policy change must not turn retained files into backlog.
 			again = true
 			return nil
 		}
-		if s.completed[key] == mark {
+		if old.done {
+			next[key] = old
 			return nil
 		}
 		done, e := s.process(name, key, mark)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if e != nil {
 			s.retry(name, e)
 			again = true
 		}
 		if done {
-			s.completed[key] = mark
+			next[key] = observation{mark: mark, done: true}
 		} else {
 			pending++
 		}
@@ -179,10 +194,8 @@ func (s *Sender) Reconcile(ctx context.Context) (pending int, again bool) {
 	if incomplete {
 		return pending, true
 	}
-	for key := range s.completed {
-		if !present[key] {
-			delete(s.completed, key)
-		}
+	if ctx.Err() != nil {
+		return pending, false
 	}
 	existing, err := keys(s.Requests, ".json")
 	if err != nil {
@@ -190,23 +203,58 @@ func (s *Sender) Reconcile(ctx context.Context) (pending int, again bool) {
 		return pending, true
 	}
 	for _, key := range existing {
-		if present[key] {
+		if ctx.Err() != nil {
+			return pending, false
+		}
+		if _, present := next[key]; present {
 			continue
 		}
-		h, id, e := s.readRequest(key)
-		if e != nil {
-			s.retry("", e)
-			continue
-		}
-		if !s.confirmed(key, id) {
-			s.emit("MISSING", id, h.File, h.Size, "确认前原件已消失，无法补传，请核对现场数据")
-		}
-		if e = os.Remove(s.requestPath(key)); e != nil {
-			s.retry(h.File, e)
+		if err := s.pruneMissing(ctx, key); err != nil {
+			if ctx.Err() != nil {
+				return pending, false
+			}
+			s.retry("", err)
 			again = true
 		}
 	}
 	return pending, again
+}
+
+// A completed walk is only a hint. A late file, a changed mount, a
+// replacement request or cancellation must not erase its cleanup history.
+func (s *Sender) pruneMissing(ctx context.Context, key string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	h, id, err := s.readRequest(key)
+	if err != nil {
+		return err
+	}
+	local, err := checkName(h.File)
+	if err != nil {
+		return err
+	}
+	confirmed := s.confirmed(key, id)
+	if err := s.checkDrop(); err != nil {
+		return err
+	}
+	_, current, err := s.readRequest(key)
+	if err != nil || current != id {
+		return err
+	}
+	if _, err = s.root.Lstat(local); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	if err = os.Remove(s.requestPath(key)); err != nil {
+		return err
+	}
+	if !confirmed {
+		s.emit("MISSING", id, h.File, h.Size, "确认前原件已消失，无法补传，请核对现场数据")
+	}
+	return nil
 }
 
 func (s *Sender) process(name, key, mark string) (bool, error) {
@@ -241,7 +289,7 @@ func (s *Sender) process(name, key, mark string) (bool, error) {
 		}
 		return s.complete(h, id)
 	}
-	hash, e := digest(io.LimitReader(src, st.Size()+1))
+	hash, e := digest(s.run, io.LimitReader(src, st.Size()+1))
 	if e != nil {
 		return false, e
 	}
@@ -260,6 +308,9 @@ func (s *Sender) process(name, key, mark string) (bool, error) {
 		epoch = ""
 	}
 	h = Request{Version: 1, File: name, Size: st.Size(), SHA256: hash, Stamp: Hash(identity), Nonce: Token(), Epoch: epoch}
+	if s.run != nil && s.run.Err() != nil {
+		return false, s.run.Err()
+	}
 	id, e = s.writeRequest(h)
 	if e == nil {
 		s.emit("QUEUED", id, name, h.Size, "已登记，等待服务端归档")

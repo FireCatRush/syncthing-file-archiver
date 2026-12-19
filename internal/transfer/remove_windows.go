@@ -91,7 +91,7 @@ func (s *Sender) removeExact(local string, h Request, key, id string) (bool, str
 	if !pinned.Mode().IsRegular() || Hash(ident) != h.Stamp || pinned.Size() != h.Size {
 		return false, "文件已被替换或修改", nil
 	}
-	hash, err := digest(locked)
+	hash, err := digest(s.run, locked)
 	if err != nil {
 		return false, "", err
 	}

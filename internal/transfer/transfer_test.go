@@ -127,7 +127,7 @@ func TestArchiveVersions(t *testing.T) {
 			t.Fatal("unconfirmed", i)
 		}
 		absent(t, filepath.Join(f.src, h.File))
-		f.receiver.pruneReceipts()
+		f.receiver.pruneReceipts(context.Background())
 		absent(t, f.receiptPath(requestKey(h.File)))
 		contents(t, filepath.Join(f.out, h.File), "one")
 	}

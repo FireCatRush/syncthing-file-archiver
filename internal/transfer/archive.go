@@ -18,6 +18,9 @@ type Receiver struct {
 	incoming, archive *os.Root
 	// CheckArchive verifies the configured root before committing a receipt.
 	CheckArchive func() error
+	// ArchiveSlots is shared across devices. Set it before starting the
+	// receiver. A nil channel leaves the receiver unrestricted.
+	ArchiveSlots chan struct{}
 }
 
 func (q *Channel) NewReceiver(incoming, archive string) (*Receiver, error) {
@@ -37,6 +40,9 @@ func (r *Receiver) Close() error {
 }
 
 func (r *Receiver) Reconcile(ctx context.Context) (pending int, again bool) {
+	if ctx.Err() != nil {
+		return 0, false
+	}
 	entries, err := keys(r.Requests, ".json")
 	if err != nil {
 		r.retry("", err)
@@ -55,7 +61,10 @@ func (r *Receiver) Reconcile(ctx context.Context) (pending int, again bool) {
 		if r.confirmed(key, id) {
 			continue
 		}
-		e = r.archiveOne(h, key, id)
+		e = r.archiveOne(ctx, h, key, id)
+		if ctx.Err() != nil {
+			return pending, false
+		}
 		if e != nil {
 			pending++
 			// Metadata and data arrive independently. On missing payloads the
@@ -66,25 +75,31 @@ func (r *Receiver) Reconcile(ctx context.Context) (pending int, again bool) {
 			}
 		}
 	}
-	r.pruneReceipts()
+	r.pruneReceipts(ctx)
 	return pending, again
 }
 
-func (r *Receiver) pruneReceipts() {
+func (r *Receiver) pruneReceipts(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
 	ids, err := keys(r.Receipts, ".ok")
 	if err != nil {
 		r.retry("", err)
 		return
 	}
 	for _, key := range ids {
-		if _, e := os.Lstat(r.requestPath(key)); errors.Is(e, os.ErrNotExist) {
+		if ctx.Err() != nil {
+			return
+		}
+		if _, e := os.Lstat(r.requestPath(key)); errors.Is(e, os.ErrNotExist) && ctx.Err() == nil {
 			if e = os.Remove(r.receiptPath(key)); e != nil {
 				r.retry("", e)
 			}
 		}
 	}
 }
-func auditFile(root *os.Root, relative, expected string) (bool, error) {
+func auditFile(ctx context.Context, root *os.Root, relative, expected string) (bool, error) {
 	st, err := root.Lstat(relative)
 	if err != nil {
 		return false, err
@@ -97,7 +112,7 @@ func auditFile(root *os.Root, relative, expected string) (bool, error) {
 		return false, err
 	}
 	defer f.Close()
-	hash, err := digest(f)
+	hash, err := digest(ctx, f)
 	return hash == expected, err
 }
 
@@ -118,7 +133,38 @@ func (r *Receiver) checkDestination() error {
 	return nil
 }
 
-func (r *Receiver) archiveOne(h Request, key, id string) error {
+func (r *Receiver) checkRequest(h Request, key, id string) error {
+	current, currentID, err := r.readRequest(key)
+	if err != nil {
+		return err
+	}
+	if currentID != id || current != h {
+		return errors.New("投递记录已更新，等待下一轮复核")
+	}
+	return nil
+}
+
+func (r *Receiver) archiveOne(ctx context.Context, h Request, key, id string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Hold a slot for one file only. A device with a large queue must
+	// release it before trying the next file so other devices can progress.
+	if slots := r.ArchiveSlots; slots != nil {
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// The request may have changed while this receiver was waiting.
+		if err := r.checkRequest(h, key, id); err != nil {
+			return err
+		}
+	}
 	if err := r.checkDestination(); err != nil {
 		return err
 	}
@@ -149,7 +195,7 @@ func (r *Receiver) archiveOne(h Request, key, id string) error {
 	defer r.archive.Remove(pending)
 	defer f.Close()
 	body := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, body), io.LimitReader(src, h.Size+1))
+	n, err := copyData(ctx, io.MultiWriter(f, body), io.LimitReader(src, h.Size+1))
 	if err != nil {
 		return err
 	}
@@ -162,6 +208,9 @@ func (r *Receiver) archiveOne(h Request, key, id string) error {
 	if err = f.Close(); err != nil {
 		return err
 	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
 	if err = r.archive.MkdirAll(filepath.Dir(local), 0700); err != nil {
 		return err
 	}
@@ -170,25 +219,34 @@ func (r *Receiver) archiveOne(h Request, key, id string) error {
 	// Hard links are used only within the independent archive, never into the
 	// Syncthing tree. No operation replaces an existing archive.
 	for _, dest := range choices {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		// A large copy may have spanned another delivery at this path.
+		if err = r.checkRequest(h, key, id); err != nil {
+			return err
+		}
+		if err = ctx.Err(); err != nil {
+			return err
+		}
 		err = r.archive.Link(pending, dest)
 		if err != nil && !errors.Is(err, os.ErrExist) {
 			return err
 		}
-		ok, err := auditFile(r.archive, dest, h.SHA256)
+		ok, err := auditFile(ctx, r.archive, dest, h.SHA256)
 		if err != nil {
 			return err
 		}
 		if !ok {
 			continue
 		}
-		_, currentID, err := r.readRequest(key)
-		if err != nil {
+		if err = r.checkRequest(h, key, id); err != nil {
 			return err
 		}
-		if currentID != id {
-			return errors.New("投递记录已更新，等待下一轮复核")
-		}
 		if err = r.checkDestination(); err != nil {
+			return err
+		}
+		if err = ctx.Err(); err != nil {
 			return err
 		}
 		if err = localfile.Write(r.receiptPath(key), []byte(id+"\n")); err != nil {

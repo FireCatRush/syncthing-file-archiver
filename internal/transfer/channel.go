@@ -4,6 +4,7 @@ package transfer
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"syncthing-file-archiver/internal/localfile"
@@ -78,9 +80,38 @@ func (q *Channel) retry(name string, err error) {
 	q.lastAt = time.Now()
 	q.emit("RETRY", "", name, 0, msg)
 }
-func digest(r io.Reader) (string, error) {
+
+// Stop between chunks, including when the last read and cancellation race.
+// A reusable buffer avoids allocating a copy buffer for every file.
+type copyBuffer [64 << 10]byte
+
+var copyBuffers = sync.Pool{New: func() any { return new(copyBuffer) }}
+
+type transferReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r transferReader) Read(p []byte) (int, error) {
+	if r.ctx != nil && r.ctx.Err() != nil {
+		return 0, r.ctx.Err()
+	}
+	return r.r.Read(p)
+}
+
+func copyData(ctx context.Context, dst io.Writer, src io.Reader) (int64, error) {
+	buf := copyBuffers.Get().(*copyBuffer)
+	defer copyBuffers.Put(buf)
+	n, err := io.CopyBuffer(dst, transferReader{ctx, src}, buf[:])
+	if err == nil && ctx != nil {
+		err = ctx.Err()
+	}
+	return n, err
+}
+
+func digest(ctx context.Context, r io.Reader) (string, error) {
 	h := sha256.New()
-	_, err := io.Copy(h, r)
+	_, err := copyData(ctx, h, r)
 	return hex.EncodeToString(h.Sum(nil)), err
 }
 func Hash(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }

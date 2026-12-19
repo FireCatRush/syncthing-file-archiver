@@ -51,7 +51,7 @@ func TestDigestUnderLease(t *testing.T) {
 	pinned, err := guard.Stat()
 	must(t, err)
 	must(t, readLease(guard))
-	got, err := digestUnderLease(f.root, h.File, pinned)
+	got, err := digestUnderLease(nil, f.root, h.File, pinned)
 	must(t, err)
 	if got != h.SHA256 || !leaseIntact(guard) {
 		t.Fatal("digest or read lease lost")
@@ -62,12 +62,12 @@ func TestDigestUnderLease(t *testing.T) {
 		t.Fatal("digest read through the leased file description")
 	}
 	must(t, f.root.Symlink(h.File, "alias"))
-	if _, err = digestUnderLease(f.root, "alias", pinned); err == nil {
+	if _, err = digestUnderLease(nil, f.root, "alias", pinned); err == nil {
 		t.Fatal("symlink accepted")
 	}
 	must(t, f.root.Rename(h.File, "old"))
 	must(t, f.root.WriteFile(h.File, []byte("payload"), 0600))
-	if _, err = digestUnderLease(f.root, h.File, pinned); err == nil {
+	if _, err = digestUnderLease(nil, f.root, h.File, pinned); err == nil {
 		t.Fatal("replacement accepted")
 	}
 	contents(t, filepath.Join(f.src, "old"), "payload")

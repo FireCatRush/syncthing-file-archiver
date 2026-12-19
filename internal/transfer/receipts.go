@@ -23,6 +23,12 @@ func (s *Sender) complete(h Request, id string) (bool, error) {
 	removed := false
 	reason := "保留原件"
 	if h.Epoch != "" && s.epoch == h.Epoch {
+		if s.run != nil && s.run.Err() != nil {
+			return false, s.run.Err()
+		}
+		if s.CleanupPaused != nil && s.CleanupPaused() {
+			return false, nil
+		}
 		removed, reason, err = s.removeExact(local, h, key, id)
 		if err != nil {
 			return false, err
@@ -39,10 +45,14 @@ func (s *Sender) complete(h Request, id string) (bool, error) {
 	}
 	return true, nil
 }
+func (s *Sender) cleanupPaused() bool {
+	return (s.run != nil && s.run.Err() != nil) || (s.CleanupPaused != nil && s.CleanupPaused())
+}
+
 func (s *Sender) stillCurrent(key, id string) bool {
-	if (s.run != nil && s.run.Err() != nil) || s.checkDrop() != nil {
+	if s.cleanupPaused() || s.checkDrop() != nil {
 		return false
 	}
 	_, cur, err := s.readRequest(key)
-	return err == nil && cur == id && s.confirmed(key, id)
+	return err == nil && cur == id && s.confirmed(key, id) && !s.cleanupPaused()
 }
