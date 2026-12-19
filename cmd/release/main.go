@@ -203,7 +203,16 @@ func source(commit string) ([]byte, error) {
 	return files.Encode("syncthing-file-archiver-"+tag, ".zip")
 }
 
-var sensitive = regexp.MustCompile(`(?i)^(releases|tools/go)(/|$)|(^|/)(state|drop|archive|spool|receipts|build|backups|vendor|\.git)(/|$)|\.(exe|key|pem|log(\.1)?|pkt|pfx|zip|bundle)$|(^|/)((profile|session|pair)\.json|config\.xml|\.env|\.stignore|\.sfa-archive|\.sfa-hold-[^/]*)$`)
+// git archive includes force-added files even when .gitignore excludes them.
+// Reject the entire snapshot if it contains runtime data, private credentials
+// or generated artifacts. Keep docs/releases and example configuration files.
+var sensitive = regexp.MustCompile(`(?i)` +
+	`^(bin|out|dist|releases|tools/go|windows-amd64|linux-amd64|linux-arm64)(/|$)` +
+	`|(^|/)(state|drop|archive|spool|receipts|sent|build|backups|vendor|node_modules|\.git|\.stfolder|\.stversions)(/|$)` +
+	`|(^|/)(\.sfa-|\.monitorpilot-hold-|\.partial-|\.writing-)[^/]*(/|$)` +
+	`|(^|/)(\.env(\.[^/]*)?|\.stignore|(profile|session|pair|config)\.json|config\.xml)$` +
+	`|\.(key|pem|pfx|p12|local|log(\.1)?|err|pkt|done|ok|part|tmp)$` +
+	`|\.(exe|test|out|prof|zip|bundle|tar(\.gz)?|tgz)$`)
 
 // Keep executable resources out of the checkout. A fixed module path and
 // relative replacement make this independent of the random scratch path.

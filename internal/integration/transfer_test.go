@@ -25,7 +25,6 @@ type instance struct {
 	dir, exe, role string
 	child          *exec.Cmd
 	done           chan error
-	log            bytes.Buffer
 }
 
 func install(t *testing.T, role string, files bundle.Files) *instance {
@@ -96,7 +95,11 @@ func (i *instance) cli(args ...string) string {
 	i.t.Helper()
 	out, e := i.run(args...)
 	if e != nil {
-		i.t.Fatalf("%s %v: %v %s", i.role, args, e, out)
+		op := "launch"
+		if len(args) > 0 {
+			op = args[0]
+		}
+		i.t.Fatalf("%s %s failed: %v", i.role, op, e)
 	}
 	return out
 }
@@ -133,7 +136,7 @@ func (i *instance) until(label string, fn func(app.Snapshot) bool) app.Snapshot 
 		select {
 		case e := <-i.done:
 			i.child = nil
-			i.t.Fatalf("%s unexpectedly exited: %v\n%s", i.role, e, i.log.String())
+			i.t.Fatalf("%s unexpectedly exited during %s: %v", i.role, label, e)
 		default:
 		}
 		v, ok := i.status()
@@ -145,7 +148,11 @@ func (i *instance) until(label string, fn func(app.Snapshot) bool) app.Snapshot 
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
-	i.t.Fatalf("%s timeout: %s (engine %s, error %s, events %+v)", i.role, label, last.Engine, last.Error, last.Activity)
+	stages := make([]string, 0, len(last.Activity))
+	for _, v := range last.Activity {
+		stages = append(stages, v.Stage)
+	}
+	i.t.Fatalf("%s timeout: %s (engine %s, error=%t, stages %v)", i.role, label, last.Engine, last.Error != "", stages)
 	return last
 }
 func (i *instance) start(args ...string) app.Snapshot {
@@ -155,9 +162,8 @@ func (i *instance) start(args ...string) app.Snapshot {
 		exe = filepath.Join(i.dir, "start.sh")
 	}
 	cmd := i.command(context.Background(), exe, append([]string{"--headless"}, args...)...)
-	i.log.Reset()
-	cmd.Stdout = &i.log
-	cmd.Stderr = &i.log
+	// Headless startup prints a pairing invitation. Leave the subprocess
+	// output disconnected from CI logs and retain only the exit status.
 	if e := cmd.Start(); e != nil {
 		i.t.Fatal(e)
 	}

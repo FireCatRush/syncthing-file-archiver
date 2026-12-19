@@ -5,6 +5,7 @@ package integration
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"os/exec"
@@ -67,6 +68,45 @@ func unpack(t *testing.T, name string) bundle.Files {
 func nativeFiles(t *testing.T, role string) bundle.Files {
 	return unpack(t, filename(role, runtime.GOOS+"-"+runtime.GOARCH))
 }
+
+// An explicitly requested revision always means a release. In particular,
+// a manifest marked as a preview cannot opt out of the source ZIP checks.
+func checkPackageRevision(commit, expected string) error {
+	if commit == "dev" {
+		if expected != "" {
+			return errors.New("expected a release commit, got a development preview")
+		}
+		return nil
+	}
+	if !regexp.MustCompile("^[0-9a-f]{40}$").MatchString(commit) {
+		return errors.New("invalid package commit id")
+	}
+	if expected != "" && expected != commit {
+		return errors.New("package does not match source revision")
+	}
+	return nil
+}
+
+func TestPackageRevision(t *testing.T) {
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	for _, tc := range []struct {
+		commit, expected string
+		valid            bool
+	}{
+		{"dev", "", true},
+		{"dev", sha, false},
+		{"dev", "dev", false},
+		{sha, sha, true},
+		{sha, strings.Repeat("a", 40), false},
+		{"", sha, false},
+		{"123", "123", false},
+	} {
+		if err := checkPackageRevision(tc.commit, tc.expected); (err == nil) != tc.valid {
+			t.Errorf("commit=%q expected=%q: %v", tc.commit, tc.expected, err)
+		}
+	}
+}
+
 func TestReleaseContents(t *testing.T) {
 	root := packageDir(t)
 	sums := string(read(t, filepath.Join(root, "SHA256SUMS")))
@@ -83,23 +123,23 @@ func TestReleaseContents(t *testing.T) {
 	if manifest.Version != archiver.Version || !strings.Contains(sums, bundle.Sum(raw)+"  manifest.json\n") {
 		t.Fatal("manifest mismatch")
 	}
+	want, pinned := os.LookupEnv("SFA_EXPECT_COMMIT")
+	if pinned && want == "" {
+		t.Fatal("SFA_EXPECT_COMMIT must not be empty")
+	}
+	if !pinned && manifest.Commit != "dev" {
+		if out, err := exec.Command("git", "rev-parse", "HEAD").Output(); err == nil {
+			want = strings.TrimSpace(string(out))
+		}
+	}
+	if err := checkPackageRevision(manifest.Commit, want); err != nil {
+		t.Fatal(err)
+	}
 	wanted := map[string]bool{}
 	for _, target := range [][2]string{{"server", "windows-amd64"}, {"client", "windows-amd64"}, {"client", "linux-amd64"}, {"client", "linux-arm64"}} {
 		wanted[filename(target[0], target[1])] = true
 	}
 	if manifest.Commit != "dev" {
-		if !regexp.MustCompile("^[0-9a-f]{40}$").MatchString(manifest.Commit) {
-			t.Fatal("invalid commit id")
-		}
-		want := os.Getenv("SFA_EXPECT_COMMIT")
-		if want == "" {
-			if out, err := exec.Command("git", "rev-parse", "HEAD").Output(); err == nil {
-				want = strings.TrimSpace(string(out))
-			}
-		}
-		if want != "" && want != manifest.Commit {
-			t.Fatal("package does not match source revision", manifest.Commit, want)
-		}
 		wanted["syncthing-file-archiver-v"+archiver.Version+"-source.zip"] = true
 		entries, err := os.ReadDir(root)
 		if err != nil {

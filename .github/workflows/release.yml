@@ -60,6 +60,8 @@ jobs:
           path: dist
       - name: Test built artifacts
         shell: pwsh
+        env:
+          SFA_EXPECT_COMMIT: ${{ github.sha }}
         run: ./scripts/check.ps1 -ReleaseDir dist
 
   draft:
