@@ -209,8 +209,27 @@ func (t *tray) messageLoop(start func()) error {
 	}
 }
 
+func (v observation) period() time.Duration {
+	if v.active && v.snapshot.Engine == "ready" && v.snapshot.Error == "" && v.tone != problem {
+		for _, d := range v.snapshot.Devices {
+			if !d.Paused && (d.Pending > 0 || d.State == "syncing" || d.State == "scanning") {
+				return 5 * time.Second
+			}
+		}
+		return 20 * time.Second
+	}
+	return 5 * time.Second
+}
+
+func (t *tray) requestRefresh() {
+	select {
+	case t.refresh <- struct{}{}:
+	default:
+	}
+}
+
 func (t *tray) observe(closed <-chan struct{}) {
-	ticker := time.NewTicker(5 * time.Second)
+	ticker := time.NewTimer(0)
 	defer ticker.Stop()
 	for {
 		previous := t.latest.Load()
@@ -219,6 +238,7 @@ func (t *tray) observe(closed <-chan struct{}) {
 		if t.latest.CompareAndSwap(previous, &v) {
 			postMessage.Call(t.window, wmRefresh, 0, 0)
 		}
+		ticker.Reset(v.period())
 		select {
 		case <-closed:
 			return
@@ -284,10 +304,7 @@ func (t *tray) wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 			if result.silent {
 				t.loginFailed = result.err != nil
 			}
-			select {
-			case t.refresh <- struct{}{}:
-			default:
-			}
+			t.requestRefresh()
 			if result.err != nil && !result.silent {
 				alert(t.role, result.err.Error())
 			}
@@ -330,6 +347,7 @@ func (t *tray) wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 }
 
 func (t *tray) menu(x, y int32) {
+	t.requestRefresh()
 	menu, _, err := user.NewProc("CreatePopupMenu").Call()
 	if menu == 0 {
 		alert(t.role, err.Error())

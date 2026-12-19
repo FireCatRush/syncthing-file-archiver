@@ -203,7 +203,7 @@ func runWithContext(parent context.Context, role profile.Role, args []string, mo
 			return errors.New("首次启动请指定 --mode relay 或 --mode direct --address 本机内网IPv4:端口")
 		}
 	}
-	a := &App{ctx: ctx, cancel: cancel, identity: identity, p: p, workers: map[string]*worker{}, setupOnly: setupOnly}
+	a := &App{ctx: ctx, cancel: cancel, identity: identity, p: p, workers: map[string]*worker{}, setupOnly: setupOnly, resample: make(chan struct{}, 1)}
 	a.view.Runtime = mode
 	a.view.Platform = runtime.GOOS
 	a.view.StartedAt = time.Now()
@@ -233,6 +233,7 @@ func runWithContext(parent context.Context, role profile.Role, args []string, mo
 		return err
 	}
 	defer a.close()
+	a.managementReady = make(chan struct{})
 	a.history()
 	a.refresh(p)
 	a.phase("setup", "")
@@ -250,6 +251,7 @@ func runWithContext(parent context.Context, role profile.Role, args []string, mo
 		return err
 	}
 	defer shutdown()
+	close(a.managementReady)
 	if mode == "foreground" {
 		printStatus(a.Snapshot())
 		fmt.Println("当前在前台运行，关闭此终端会停止传输。按 Ctrl+C 安全停止。")

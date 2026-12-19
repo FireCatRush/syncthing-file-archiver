@@ -20,6 +20,7 @@ type worker struct {
 	agent  reconciler
 	link   profile.Link
 	notify chan struct{}
+	dirty  bool // owned by App.op, not the worker goroutine
 	cancel context.CancelFunc
 	done   chan struct{}
 }
@@ -109,6 +110,22 @@ func prepare(p profile.Profile, initial bool) error {
 	}
 	return nil
 }
+
+const archiveParallelism = 2
+
+// A notification always preempts backoff. Two quick follow-ups allow a newly
+// closed file to pass the age and stability checks without waiting for a scan.
+func reconcileDelay(pending int, again bool, retries int) time.Duration {
+	switch {
+	case again:
+		return min(30*time.Second, (2*time.Second)<<min(4, max(0, retries-1)))
+	case pending > 0:
+		return min(time.Minute, (12*time.Second)<<min(3, retries))
+	default:
+		return 3 * time.Minute
+	}
+}
+
 func (a *App) newWorker(p profile.Profile, l profile.Link) (*worker, error) {
 	ch, e := transfer.NewChannel(l.Dir, func(v transfer.Event) { a.event(l.Device, v) })
 	if e != nil {
@@ -116,26 +133,42 @@ func (a *App) newWorker(p profile.Profile, l profile.Link) (*worker, error) {
 	}
 	w := &worker{link: l, notify: make(chan struct{}, 1), done: make(chan struct{})}
 	if p.Role == profile.Client {
-		w.agent, e = ch.NewSender(l.Path, p.Epoch, p.Self)
+		s, err := ch.NewSender(l.Path, p.Epoch, p.Self)
+		if err != nil {
+			return nil, err
+		}
+		s.CleanupPaused = a.cleanupPaused
+		w.agent = s
 	} else {
 		r, err := ch.NewReceiver(l.Payload, l.Path)
 		if err != nil {
 			return nil, err
 		}
+		if a.archiveSlots == nil {
+			a.archiveSlots = make(chan struct{}, archiveParallelism)
+		}
+		r.ArchiveSlots = a.archiveSlots
 		r.CheckArchive = func() error { return verifyArchive(p) }
 		w.agent = r
-	}
-	if e != nil {
-		return nil, e
 	}
 	ctx, cancel := context.WithCancel(a.ctx)
 	w.cancel = cancel
 	go func() {
 		defer close(w.done)
 		defer w.agent.Close()
+		// Do not process the saved cleanup policy until the authenticated
+		// management endpoint is listening. Startup failure cancels the wait.
+		if a.managementReady != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-a.managementReady:
+			}
+		}
 		tick := time.NewTimer(0)
 		defer tick.Stop()
 		queued := true
+		retries, previous, unstable := 0, 0, false
 		// Merge bursts of index updates, keep a slower retry for dropped
 		// events and a low-frequency reconciliation pass while idle.
 		for {
@@ -143,6 +176,7 @@ func (a *App) newWorker(p profile.Profile, l profile.Link) (*worker, error) {
 			case <-ctx.Done():
 				return
 			case <-w.notify:
+				retries = 0
 				if !queued {
 					tick.Reset(350 * time.Millisecond)
 					queued = true
@@ -150,15 +184,16 @@ func (a *App) newWorker(p profile.Profile, l profile.Link) (*worker, error) {
 			case <-tick.C:
 				queued = false
 				pending, again := w.agent.Reconcile(ctx)
+				if ctx.Err() != nil {
+					return
+				}
 				a.pending(l.ID, pending)
-				wait := 90 * time.Second
-				if pending > 0 {
-					wait = 12 * time.Second
+				if previous != pending || unstable != again || pending == 0 && !again {
+					retries = 0
 				}
-				if again {
-					wait = 2 * time.Second
-				}
-				tick.Reset(wait)
+				tick.Reset(reconcileDelay(pending, again, retries))
+				previous, unstable = pending, again
+				retries = min(retries+1, 5)
 			}
 		}
 	}()
@@ -166,7 +201,8 @@ func (a *App) newWorker(p profile.Profile, l profile.Link) (*worker, error) {
 }
 func (a *App) syncWorkers(p profile.Profile) error {
 	keep := map[string]bool{}
-	for _, l := range p.Links() {
+	links := p.Links()
+	for _, l := range links {
 		if l.Paused {
 			continue
 		}
@@ -186,9 +222,24 @@ func (a *App) syncWorkers(p profile.Profile) error {
 			delete(a.workers, id)
 		}
 	}
+	a.links = links
+	a.indexFolders(p.Role)
 	return nil
 }
+
+func (a *App) indexFolders(role profile.Role) {
+	a.routes = make(map[string]folderRoute, 3*len(a.workers))
+	for _, w := range a.workers {
+		w.dirty = true
+		a.routes[w.link.Folder("data")] = folderRoute{w, true}
+		a.routes[w.link.Folder("requests")] = folderRoute{w, role == profile.Server}
+		a.routes[w.link.Folder("receipts")] = folderRoute{w, role == profile.Client}
+	}
+}
+
 func (a *App) stopWorkers() {
+	a.routes = nil
+	a.links = nil
 	for id, w := range a.workers {
 		w.stop()
 		delete(a.workers, id)

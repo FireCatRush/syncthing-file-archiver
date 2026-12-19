@@ -9,16 +9,103 @@ import (
 	"syncthing-file-archiver/internal/transport"
 )
 
+func (a *App) requestSample() {
+	select {
+	case a.resample <- struct{}{}:
+	default:
+	}
+}
+
+const (
+	activePeriod = 2 * time.Second
+	idlePeriod   = 30 * time.Second
+)
+
+func (d *DeviceState) active(now time.Time) bool {
+	recent := d.Pending > 0 && (d.PendingSince.IsZero() || now.Sub(d.PendingSince) < idlePeriod)
+	return recent || d.State == "syncing" || d.State == "scanning" || d.Progress != nil && d.Progress.NeedBytes > 0
+}
+
+func samplePeriod(v *Snapshot, now time.Time) time.Duration {
+	if v.Engine != "ready" {
+		return activePeriod
+	}
+	wait := idlePeriod
+	if v.Error != "" || v.DiskWarning != "" || v.Mode == "relay" && !v.Relay {
+		wait = 10 * time.Second
+	}
+	for _, d := range v.Devices {
+		if d.Paused {
+			continue
+		}
+		if !d.Connected {
+			if d.OfflineSince.IsZero() || now.Sub(d.OfflineSince) < 20*time.Second {
+				return activePeriod
+			}
+			continue
+		}
+		if d.Error != "" {
+			wait = 10 * time.Second
+			continue
+		}
+		if d.active(now) {
+			return activePeriod
+		}
+	}
+	return wait
+}
+
+func needsDetails(old *DeviceState, conn transport.Connection, dirty bool, now time.Time) bool {
+	if old.Paused {
+		return false
+	}
+	if dirty || old.Connected != conn.Connected || old.sampledAt.IsZero() || now.Sub(old.sampledAt) >= idlePeriod {
+		return true
+	}
+	if old.Error != "" {
+		return now.Sub(old.sampledAt) >= 10*time.Second
+	}
+	return conn.Connected && old.active(now)
+}
+
+// Use one timer regardless of device count. A closed child channel wakes
+// recovery immediately. An event burst can request at most one full status
+// sample per active period. Worker wakeups never wait for this timer.
 func (a *App) monitor() {
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	var exited <-chan struct{}
+	var last time.Time
+	wake := a.resample
 	for {
-		a.poll()
 		select {
 		case <-a.ctx.Done():
 			return
-		case <-ticker.C:
+		case <-exited:
+		case <-timer.C:
+		case <-wake:
+			if delay := activePeriod - time.Since(last); delay > 0 {
+				timer.Reset(delay)
+				wake = nil
+				continue
+			}
 		}
+		last = time.Now()
+		a.poll()
+		a.op.Lock()
+		wait := idlePeriod
+		exited = nil
+		if a.engine != nil {
+			exited = a.engine.Done()
+			a.mu.RLock()
+			wait = samplePeriod(&a.view, time.Now())
+			a.mu.RUnlock()
+		} else if a.p.Mode != "" && !a.retryAt.IsZero() {
+			wait = max(100*time.Millisecond, time.Until(a.retryAt))
+		}
+		a.op.Unlock()
+		timer.Reset(wait)
+		wake = a.resample
 	}
 }
 
@@ -74,6 +161,9 @@ func (a *App) poll() {
 			warning = "程序工作区：" + msg
 		}
 	}
+	if warning == "" && (a.journal.Failed() || a.translog.Failed()) {
+		warning = "最近一次日志写入失败，部分记录可能缺失。请检查工作区空间、权限和日志占用。"
+	}
 	if p.Role == "server" {
 		if err := verifyArchive(p); err != nil {
 			warning = "归档位置未通过检查，已暂停新回执。请恢复原盘和归档目录。"
@@ -116,35 +206,70 @@ func (a *App) poll() {
 			notice = "公共发现服务暂不可用，请检查外网访问和系统时间"
 		}
 	}
-	links := p.Links()
-	observations := make([]DeviceState, len(links))
+	// A peer in flight should not force four REST requests per idle peer.
+	// Consume only the hints received so far. Hints arriving during the
+	// calls remain queued for the next round.
+	a.op.Lock()
+	if rev != a.revision {
+		a.op.Unlock()
+		return
+	}
+	links, first := a.links, a.nextDevice
+	if first >= len(links) {
+		first = 0
+	}
+	type observation struct {
+		details        bool
+		state, problem string
+		progress       *transport.Progress
+	}
+	observations := make([]observation, len(links))
+	now := time.Now()
+	a.mu.RLock()
 	for i, l := range links {
-		if l.Paused {
-			observations[i].State = "paused"
+		w := a.workers[l.ID]
+		if w == nil {
 			continue
 		}
-		c := conns[l.ID]
+		observations[i].details = needsDetails(&a.view.Devices[i], conns[l.ID], w.dirty, now)
+		w.dirty = false
+	}
+	a.mu.RUnlock()
+	a.op.Unlock()
+	timedOut := -1
+	for n := range links {
+		i := (first + n) % len(links)
 		d := &observations[i]
-		d.Connected = c.Connected
-		if d.Connected {
-			d.Connection = c.Type
+		if !d.details {
+			continue
+		}
+		if ctx.Err() != nil {
+			timedOut = n
+			break
+		}
+		l := links[i]
+		if conns[l.ID].Connected {
 			if v, err := e.Completion(ctx, l, p.Role); err == nil {
-				d.Progress = &v
+				d.progress = &v
 			}
 		}
 		for _, kind := range []string{"data", "requests", "receipts"} {
 			v, err := e.FolderStatus(ctx, l.Folder(kind))
 			if err != nil {
-				d.Error = err.Error()
+				d.problem = err.Error()
 				break
 			}
 			if kind == "data" {
-				d.State = v.State
+				d.state = v.State
 			}
 			if v.Invalid != "" || v.Errors+v.PullErrors > 0 || v.State == "error" {
-				d.Error = fmt.Sprintf("%s 同步异常，请打开官方面板查看。%s", kind, v.Invalid)
+				d.problem = fmt.Sprintf("%s 同步异常，请打开官方面板查看。%s", kind, v.Invalid)
 				break
 			}
+		}
+		if ctx.Err() != nil {
+			timedOut = n
+			break
 		}
 	}
 	a.op.Lock()
@@ -153,15 +278,46 @@ func (a *App) poll() {
 		return
 	}
 	a.failures = 0
+	if timedOut >= 0 {
+		// A short overall deadline is not evidence of a fault on every
+		// unvisited folder. Retain its previous details and rotate priority.
+		a.nextDevice = (first + timedOut + 1) % len(links)
+		if notice == "" {
+			notice = "部分设备状态更新较慢，暂时显示上次结果。"
+		}
+	} else {
+		a.nextDevice = 0
+	}
 	a.phase("ready", notice)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.view.Relay = relay
 	a.view.Free, a.view.Total, a.view.DiskWarning = free, total, warning
-	for i, d := range observations {
+	for n := range links {
+		i := (first + n) % len(links)
 		old := &a.view.Devices[i]
-		old.Connected, old.Connection, old.Progress, old.State, old.Error = d.Connected, d.Connection, d.Progress, d.State, d.Error
-		old.observeConnection(time.Now())
+		if old.Paused {
+			continue
+		}
+		conn := conns[links[i].ID]
+		old.Connected, old.Connection = conn.Connected, conn.Type
+		if !old.Connected {
+			old.Connection = ""
+			old.Progress = nil
+		}
+		old.observeConnection(now)
+		d := &observations[i]
+		if !d.details {
+			continue
+		}
+		if timedOut >= 0 && n >= timedOut {
+			if w := a.workers[links[i].ID]; w != nil {
+				w.dirty = true
+			}
+			continue
+		}
+		old.Progress, old.State, old.Error = d.progress, d.state, d.problem
+		old.sampledAt = now
 	}
 }
 

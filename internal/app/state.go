@@ -21,6 +21,7 @@ type Activity struct {
 }
 type DeviceState struct {
 	profile.Device
+	sampledAt    time.Time           // local sampling cadence, not part of the API
 	Path         string              `json:"path"`
 	Connected    bool                `json:"connected"`
 	Connection   string              `json:"connection"`
@@ -206,10 +207,11 @@ func (a *App) record(item Activity) {
 	if item.Stage == "ACK" {
 		a.view.HasReceipt = true
 	}
-	a.view.Activity = append([]Activity{item}, a.view.Activity...)
-	if len(a.view.Activity) > 32 {
-		a.view.Activity = a.view.Activity[:32]
+	if len(a.view.Activity) < 32 {
+		a.view.Activity = append(a.view.Activity, Activity{})
 	}
+	copy(a.view.Activity[1:], a.view.Activity)
+	a.view.Activity[0] = item
 }
 func (a *App) history() {
 	for _, file := range []string{"state/activity.log.1", "state/activity.log"} {

@@ -705,7 +705,10 @@ function maskPassword() {
   $("officialPassword").type = "password";
   text("revealPassword", "显示密码");
 }
-document.addEventListener("visibilitychange", () => { if (document.hidden) maskPassword(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) maskPassword();
+  else refresh();
+});
 $("revealPassword").onclick = () => {
   const reveal = $("officialPassword").type === "password";
   $("officialPassword").type = reveal ? "text" : "password";
@@ -715,4 +718,4 @@ $("restartBtn").onclick = () => confirmation("重新连接", "本机 Syncthing �
 $("stopBtn").onclick = () => confirmation("停止本机程序", "停止后将中断传输与归档，直到下次启动。如只需收起管理页，直接关闭浏览器标签页即可。", "确认停止", {kind: "stop"});
 $("confirmBtn").onclick = () => { if (confirmationAction) act(confirmationAction); };
 refresh();
-setInterval(refresh, 2400);
+setInterval(() => { if (!document.hidden) refresh(); }, 2400);

@@ -5,12 +5,41 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"syncthing-file-archiver/internal/profile"
 	"syncthing-file-archiver/internal/transfer"
+	"syncthing-file-archiver/internal/transport"
 )
+
+func TestDisableIntentPrecedesOperationLock(t *testing.T) {
+	// Model a reconnect holding op while authenticated management requests arrive.
+	a := &App{ctx: t.Context(), p: clientProfile(t.TempDir())}
+	a.op.Lock()
+	done := make(chan error, 2)
+	for range 2 {
+		go func() {
+			_, err := a.act(Action{Kind: "cleanup"})
+			done <- err
+		}()
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for a.disablingCleanup.Load() != 2 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	paused := a.cleanupPaused() && a.disablingCleanup.Load() == 2
+	a.op.Unlock()
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !paused || a.cleanupPaused() {
+		t.Fatal("a delayed disable did not veto removal or a completed one leaked its pause")
+	}
+}
 
 func TestDisableCleanupCommitFailureDoesNotResumeDeletion(t *testing.T) {
 	t.Chdir(t.TempDir())
@@ -57,6 +86,31 @@ func TestDisableCleanupCommitFailureDoesNotResumeDeletion(t *testing.T) {
 	now, err := profile.ReadConfigured(profile.Client)
 	if err != nil || now.Epoch != "" || a.cleanupBlocked || a.Snapshot().Cleanup || a.Snapshot().CleanupBlocked || len(a.workers) != 0 {
 		t.Fatal("failed to revoke after recovery", err)
+	}
+}
+
+func TestEnableReportsSavedPolicyIfTransportFails(t *testing.T) {
+	t.Chdir(t.TempDir())
+	p := clientProfile(makeDir(t, filepath.Join(t.TempDir(), "data")))
+	if err := prepare(p, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Save(); err != nil {
+		t.Fatal(err)
+	}
+	// No upstream binary here. Keep the management gate closed so that
+	// this setup failure cannot process even the temporary test directory.
+	a := &App{ctx: t.Context(), identity: &transport.Identity{}, p: p, workers: map[string]*worker{}, managementReady: make(chan struct{})}
+	defer a.stopWorkers()
+	a.refresh(p)
+	a.view.HasReceipt = true
+	_, err := a.act(Action{Kind: "cleanup", Enable: true, Confirm: "DELETE"})
+	if err == nil || !strings.Contains(err.Error(), "自动清理已开启并保存") || !strings.Contains(err.Error(), "cleanup off") {
+		t.Fatal("silent persistence after a failed transport start", err)
+	}
+	saved, e := profile.ReadConfigured(profile.Client)
+	if e != nil || saved.Epoch == "" || !a.Snapshot().Cleanup {
+		t.Fatal("message differs from persisted policy", e)
 	}
 }
 

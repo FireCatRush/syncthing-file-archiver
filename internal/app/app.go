@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	archiver "syncthing-file-archiver"
@@ -24,6 +25,9 @@ type App struct {
 	ctx               context.Context
 	setupOnly         bool
 	serveErr          chan error
+	resample          chan struct{}
+	managementReady   chan struct{}
+	disablingCleanup  atomic.Int32
 	cancel            context.CancelFunc
 	identity          *transport.Identity
 	journal, translog *localfile.Log
@@ -33,6 +37,10 @@ type App struct {
 	engine         *transport.Engine
 	stopWatch      context.CancelFunc
 	workers        map[string]*worker
+	archiveSlots   chan struct{}
+	routes         map[string]folderRoute
+	links          []profile.Link
+	nextDevice     int
 	cleanupBlocked bool
 	retryAt        time.Time
 	failures       int
@@ -48,7 +56,7 @@ type App struct {
 func (a *App) start() error {
 	a.revision++
 	a.phase("starting", "")
-	e, err := a.identity.Start(a.ctx, a.p, a.translog)
+	e, err := a.identity.Start(a.ctx, a.p, a.translog.PipeWriter())
 	if err != nil {
 		a.phase("error", err.Error())
 		a.retryAt = time.Now().Add(30 * time.Second)
@@ -59,19 +67,46 @@ func (a *App) start() error {
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.stopWatch = cancel
 	a.phase("ready", "")
-	go e.Watch(ctx, func(folder string) {
-		a.op.Lock()
-		defer a.op.Unlock()
+	a.requestSample()
+	go e.Watch(ctx, func(ch transport.Changes) {
 		if ctx.Err() != nil {
 			return
 		}
-		for _, w := range a.workers {
-			if folder == "" || strings.HasPrefix(folder, "sfa3-"+w.link.Key+"-") {
-				w.wake()
+		if ch.All || len(ch.Folders) > 0 {
+			a.op.Lock()
+			if ctx.Err() == nil {
+				a.route(ch)
 			}
+			a.op.Unlock()
 		}
+		a.requestSample()
 	})
 	return nil
+}
+
+// Route changes by folder ID so a busy device does not repeatedly wake
+// hundreds of idle peers. These fields are protected by the operations lock.
+type folderRoute struct {
+	owner *worker
+	input bool
+}
+
+func (a *App) route(ch transport.Changes) {
+	if ch.All {
+		for _, w := range a.workers {
+			w.dirty = true
+			w.wake()
+		}
+		return
+	}
+	for folder, changed := range ch.Folders {
+		if dst, ok := a.routes[folder]; ok {
+			dst.owner.dirty = true
+			if dst.input && changed {
+				dst.owner.wake()
+			}
+		}
+	}
 }
 
 func (a *App) disconnect() {
@@ -167,6 +202,7 @@ func (a *App) configure(p profile.Profile) error {
 	}
 	a.revision++
 	a.refresh(p)
+	a.requestSample()
 	if disabling {
 		if err := prepare(p, false); err != nil {
 			a.disconnect()
@@ -217,7 +253,16 @@ type Result struct {
 
 func message(s string) Result { return Result{Message: s} }
 
+func (a *App) cleanupPaused() bool { return a.disablingCleanup.Load() != 0 }
+
 func (a *App) act(cmd Action) (Result, error) {
+	// A disable request has already passed authentication. Let it veto
+	// removal even when a slow engine restart owns the operations lock.
+	// Count overlapping requests so that one cannot undo another's pause.
+	if cmd.Kind == "cleanup" && !cmd.Enable {
+		a.disablingCleanup.Add(1)
+		defer a.disablingCleanup.Add(-1)
+	}
 	a.op.Lock()
 	defer a.op.Unlock()
 	if a.ctx.Err() != nil {
@@ -310,7 +355,13 @@ func (a *App) act(cmd Action) (Result, error) {
 				return Result{}, errors.New("启用后会删除本机原件，请输入 DELETE 确认")
 			}
 			p.Epoch = transfer.Token()
-			return message("本次开启后新登记的文件（含目录中尚未登记的原件）会在回执与复核通过后永久删除"), a.configure(p)
+			if err := a.configure(p); err != nil {
+				if a.p.Epoch == p.Epoch {
+					return Result{}, fmt.Errorf("自动清理已开启并保存，后台启动异常。已确认的文件仍可能被清理。如需保留原件，请立即关闭清理或执行 client cleanup off。%w", err)
+				}
+				return Result{}, err
+			}
+			return message("本次开启后新登记的文件（含目录中尚未登记的原件）会在回执与复核通过后永久删除"), nil
 		}
 		p.Epoch = ""
 		return message("已关闭自动清理，保留现场原件"), a.configure(p)

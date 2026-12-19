@@ -149,17 +149,80 @@ type stEvent struct {
 	Data json.RawMessage `json:"data"`
 }
 
-// Watch coalesces Syncthing's local index notifications. A periodic pass
-// recovers missed events or overflows without building another network watcher.
-func (c *Engine) Watch(ctx context.Context, wake func(string)) {
+// Changes contains only hints. A worker always verifies the current requests,
+// files and receipts on disk, independently of the event contents.
+type Changes struct {
+	All    bool
+	Status bool
+	// A true value also warrants checking files. False refreshes status only.
+	Folders map[string]bool
+}
+
+const watchedEvents = "LocalIndexUpdated,ItemFinished,ItemStarted,DeviceConnected,DeviceDisconnected,ListenAddressesChanged,FolderErrors,FolderWatchStateChanged,ConfigSaved"
+
+func collectChanges(last int64, events []stEvent) (int64, Changes) {
+	var ch Changes
+	for _, event := range events {
+		if event.ID > last+1 {
+			ch.All = true
+		}
+		if event.ID <= last {
+			continue
+		}
+		last = event.ID
+		switch event.Type {
+		case "LocalIndexUpdated", "ItemFinished", "ItemStarted", "FolderErrors", "FolderWatchStateChanged":
+			fileChanged := event.Type == "LocalIndexUpdated" || event.Type == "ItemFinished"
+			var d struct {
+				Folder string `json:"folder"`
+			}
+			if json.Unmarshal(event.Data, &d) != nil || d.Folder == "" {
+				if fileChanged {
+					ch.All = true
+				} else {
+					ch.Status = true
+				}
+				continue
+			}
+			if strings.HasPrefix(d.Folder, "sfa3-") {
+				if ch.Folders == nil {
+					ch.Folders = make(map[string]bool)
+				}
+				ch.Folders[d.Folder] = ch.Folders[d.Folder] || fileChanged
+			}
+		case "DeviceConnected", "DeviceDisconnected", "ConfigSaved", "ListenAddressesChanged":
+			ch.Status = true
+		}
+	}
+	return last, ch
+}
+
+// Watch uses a separate long-poll deadline over the same loopback transport.
+// Ordinary REST calls retain the short timeout needed for crash recovery.
+func (c *Engine) Watch(ctx context.Context, wake func(Changes)) {
+	stream := &Engine{URL: c.URL, key: c.key, http: &http.Client{
+		Timeout: 35 * time.Second, Transport: c.http.Transport, CheckRedirect: c.http.CheckRedirect,
+	}}
 	var last int64
+	limit := 512
+	recovering := true
 	for ctx.Err() == nil {
 		var events []stEvent
-		path := fmt.Sprintf("/rest/events?since=%d&timeout=3&limit=512", last)
-		if err := c.get(ctx, path, &events); err != nil {
-			if errors.Is(err, context.Canceled) {
+		// Establish a subscription with a short first poll, then verify disk
+		// once. This closes the gap after startup or a failed subscription.
+		timeout := 30
+		if recovering {
+			timeout = 1
+		}
+		path := fmt.Sprintf("/rest/events?events=%s&since=%d&timeout=%d&limit=%d", watchedEvents, last, timeout, limit)
+		if err := stream.get(ctx, path, &events); err != nil {
+			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 				return
 			}
+			// If a large response exceeded the decoding bound, catch up to
+			// the tail. A gap will force an independent reconciliation.
+			recovering = true
+			limit = 1
 			select {
 			case <-ctx.Done():
 				return
@@ -167,26 +230,18 @@ func (c *Engine) Watch(ctx context.Context, wake func(string)) {
 			}
 			continue
 		}
-		dirty := map[string]bool{}
-		for _, event := range events {
-			if last > 0 && event.ID > last+1 {
-				dirty[""] = true
-			}
-			last = event.ID
-			switch event.Type {
-			case "LocalIndexUpdated", "FolderSummary", "ItemFinished", "StateChanged":
-				var d struct {
-					Folder string `json:"folder"`
-					To     string `json:"to"`
-				}
-				if json.Unmarshal(event.Data, &d) == nil && strings.HasPrefix(d.Folder, "sfa3-") &&
-					(event.Type != "StateChanged" || d.To == "idle") {
-					dirty[d.Folder] = true
-				}
-			}
+		limit = 512
+		var ch Changes
+		last, ch = collectChanges(last, events)
+		if recovering {
+			ch.All = true
+			recovering = false
 		}
-		for folder := range dirty {
-			wake(folder)
+		if ch.All || ch.Status || len(ch.Folders) > 0 {
+			wake(ch)
 		}
 	}
 }
+
+// Done is closed by the command waiter, independently of REST polling.
+func (c *Engine) Done() <-chan struct{} { return c.done }

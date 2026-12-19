@@ -11,6 +11,29 @@ import (
 	"syncthing-file-archiver/internal/profile"
 )
 
+func TestTrayObservationPeriod(t *testing.T) {
+	s := app.Snapshot{Runtime: "desktop", Engine: "ready", Devices: []app.DeviceState{{Connected: true}}}
+	if got := describe(s, nil).period(); got != 20*time.Second {
+		t.Fatal("idle", got)
+	}
+	s.Devices[0].Pending = 1
+	if got := describe(s, nil).period(); got != 5*time.Second {
+		t.Fatal("active", got)
+	}
+	s.Devices[0].Pending = 0
+	s.DiskWarning = "full"
+	if got := describe(s, nil).period(); got != 5*time.Second {
+		t.Fatal("warning", got)
+	}
+	tr := tray{refresh: make(chan struct{}, 1)}
+	for range 500 {
+		tr.requestRefresh()
+	}
+	if len(tr.refresh) != 1 {
+		t.Fatal("menu/action refresh not coalesced")
+	}
+}
+
 func TestStopKeepsTrayBusyUntilReleased(t *testing.T) {
 	tr := &tray{installation: installation{role: profile.Server, name: "SFA-hidden-stop-test"},
 		completed: make(chan actionResult, 1), refresh: make(chan struct{}, 1)}
