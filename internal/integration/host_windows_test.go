@@ -15,6 +15,7 @@ import (
 
 	"syncthing-file-archiver/internal/app"
 	"syncthing-file-archiver/internal/bundle"
+	"syncthing-file-archiver/internal/transport"
 )
 
 // This test must never manage services on development or self-hosted machines.
@@ -93,7 +94,18 @@ const noHostedService = "此目录未安装 Windows 服务"
 
 func newHostedService(t *testing.T, root, role, data string) *hostedService {
 	t.Helper()
-	i := install(t, role, nativeFiles(t, role))
+	// Create a fresh, protected package root with the same native ACL as
+	// private state. No permission changes on the runner's parent folder.
+	parent := t.TempDir()
+	t.Chdir(parent)
+	if err := transport.MakeState(); err != nil {
+		t.Fatal("cannot create private temporary folder", err)
+	}
+	folder := filepath.Join(parent, "测试 "+role)
+	if err := os.Rename(filepath.Join(parent, "state"), folder); err != nil {
+		t.Fatal(err)
+	}
+	i := installInto(t, folder, role, nativeFiles(t, role))
 	dir, err := filepath.EvalSymlinks(i.dir)
 	if err != nil {
 		t.Fatal("temporary installation unavailable")
@@ -104,17 +116,6 @@ func newHostedService(t *testing.T, root, role, data string) *hostedService {
 	}
 	hash := bundle.Sum([]byte(strings.ToUpper(filepath.Join(dir, "SFA.exe"))))
 	h := &hostedService{instance: i, account: `NT SERVICE\SFA-` + role + "-" + hash[:16], data: data}
-	// Lock down only this new package before generating any private state.
-	h.acl(`
-if ((Get-Location).ProviderPath -ne $env:SFA_HOST_DIR) { throw 'Unexpected installation directory' }
-$acl = Get-Acl -LiteralPath $env:SFA_HOST_DIR
-$acl.SetAccessRuleProtection($true, $false)
-foreach ($sid in @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544')) {
-    $who = [Security.Principal.SecurityIdentifier]::new($sid)
-    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($who, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
-}
-Set-Acl -LiteralPath $env:SFA_HOST_DIR -AclObject $acl
-`, false)
 	if h.command("service", "status") != noHostedService {
 		t.Fatal("refusing to use an existing service")
 	}
@@ -130,6 +131,10 @@ func (h *hostedService) command(args ...string) string {
 		op := args[0]
 		if op == "service" {
 			op += " " + args[1]
+		}
+		if args[0] == "service" {
+			out = strings.ReplaceAll(out, h.dir, "[instance]")
+			h.t.Fatalf("%s %s failed: %v %.320s", h.role, op, err, out)
 		}
 		h.t.Fatalf("%s %s failed: %v", h.role, op, err)
 	}
@@ -235,11 +240,11 @@ func (h *hostedService) acl(script string, installed bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	ps := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-	cmd := exec.CommandContext(ctx, ps, "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference = 'Stop'\n"+script)
+	cmd := exec.CommandContext(ctx, ps, "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference = 'Stop'\ntry {\n"+script+"\n} catch { [Console]::Error.WriteLine($_.Exception.GetType().Name + ' at line ' + $_.InvocationInfo.ScriptLineNumber); exit 1 }")
 	cmd.Dir = h.dir
 	cmd.Env = append(os.Environ(), "SFA_HOST_DIR="+h.dir, "SFA_HOST_ACL_SID="+h.sid, "SFA_HOST_DATA="+h.data, "SFA_HOST_INSTALLED="+strconv.FormatBool(installed))
-	if err := cmd.Run(); err != nil {
-		h.t.Fatalf("%s failed isolated ACL setup or validation (installed=%t): %v", h.role, installed, err)
+	if log, err := cmd.CombinedOutput(); err != nil {
+		h.t.Fatalf("%s service ACL verification failed (installed=%t): %v %.100s", h.role, installed, err, log)
 	}
 }
 

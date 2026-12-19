@@ -29,7 +29,11 @@ type instance struct {
 
 func install(t *testing.T, role string, files bundle.Files) *instance {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "测试 "+role)
+	return installInto(t, filepath.Join(t.TempDir(), "测试 "+role), role, files)
+}
+
+func installInto(t *testing.T, dir, role string, files bundle.Files) *instance {
+	t.Helper()
 	executable := role
 	if runtime.GOOS == "windows" {
 		executable += ".exe"
