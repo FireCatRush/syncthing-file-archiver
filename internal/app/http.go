@@ -127,9 +127,10 @@ func (a *App) serve() (session, func(), error) {
 		return session{}, nil, err
 	}
 	srv := http.Server{Handler: a.handler(s), ReadTimeout: 10 * time.Second, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
+	a.serveErr = make(chan error, 1)
 	go func() {
 		if err := srv.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			fmt.Fprintln(os.Stderr, err)
+			a.serveErr <- fmt.Errorf("本机管理接口已停止：%w", err)
 			a.cancel()
 		}
 	}()
@@ -144,6 +145,13 @@ func (a *App) serve() (session, func(), error) {
 // The CLI uses the same local authenticated actions as the browser. No
 // credentials are sent to a system HTTP proxy or to redirected endpoints.
 func (s session) request(cmd *Action, target any) error {
+	timeout := 60 * time.Second
+	if cmd == nil {
+		timeout = 3 * time.Second
+	}
+	return s.requestTimeout(cmd, target, timeout)
+}
+func (s session) requestTimeout(cmd *Action, target any, timeout time.Duration) error {
 	var body io.Reader
 	method, path := "GET", "/api/status"
 	if cmd != nil {
@@ -159,11 +167,11 @@ func (s session) request(cmd *Action, target any) error {
 	}
 	req.Header.Set("Authorization", "Bearer "+s.Token)
 	req.Header.Set("Content-Type", "application/json")
-	client := http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true},
+	client := http.Client{Timeout: timeout, Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
-		return errors.New("无法连接本机程序，请确认启动窗口仍在运行")
+		return errors.New("无法连接本机程序，请查看后台服务状态或重新打开应用")
 	}
 	defer resp.Body.Close()
 	dec := json.NewDecoder(io.LimitReader(resp.Body, 8<<20))

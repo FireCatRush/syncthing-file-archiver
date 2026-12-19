@@ -18,6 +18,7 @@ func Acquire() (*os.File, error) {
 	}
 	return f, nil
 }
+func prepareCommand(*exec.Cmd) {}
 func setupChild(c *exec.Cmd) error {
 	c.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
 	return nil

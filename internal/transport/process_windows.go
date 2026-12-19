@@ -44,9 +44,11 @@ func createJob() error {
 	job = h
 	return nil
 }
+func prepareCommand(c *exec.Cmd) {
+	c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x08000000} // CREATE_NO_WINDOW
+}
 func setupChild(c *exec.Cmd) error {
 	jobOnce.Do(func() { jobError = createJob() })
-	c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x08000000}
 	return jobError
 }
 func attachChild(c *exec.Cmd) error {

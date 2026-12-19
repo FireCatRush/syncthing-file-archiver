@@ -58,7 +58,19 @@ func (a *App) poll() {
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 	defer cancel()
-	free, total, _ := transport.Disk(folderFor(p))
+	free, total, diskErr := transport.Disk(folderFor(p))
+	warning := diskNotice(free, total, diskErr)
+	if warning == "" {
+		sf, st, se := transport.Disk("state")
+		if msg := diskNotice(sf, st, se); msg != "" {
+			warning = "程序工作区：" + msg
+		}
+	}
+	if p.Role == "server" {
+		if err := verifyArchive(p); err != nil {
+			warning = "归档位置未通过检查，已暂停新回执。请恢复原盘和归档目录。"
+		}
+	}
 	status, err := e.Status(ctx)
 	var conns map[string]transport.Connection
 	if err == nil {
@@ -137,9 +149,32 @@ func (a *App) poll() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.view.Relay = relay
-	a.view.Free, a.view.Total = free, total
+	a.view.Free, a.view.Total, a.view.DiskWarning = free, total, warning
 	for i, d := range observations {
 		old := &a.view.Devices[i]
 		old.Connected, old.Connection, old.Progress, old.State, old.Error = d.Connected, d.Connection, d.Progress, d.State, d.Error
+		old.observeConnection(time.Now())
 	}
+}
+
+func (d *DeviceState) observeConnection(now time.Time) {
+	if d.Connected || d.Paused {
+		d.OfflineSince = time.Time{}
+		return
+	}
+	if d.OfflineSince.IsZero() {
+		d.OfflineSince = now
+	}
+}
+
+func diskNotice(free, total uint64, err error) string {
+	switch {
+	case err != nil || total == 0:
+		return "无法读取磁盘容量，请检查目录和挂载。"
+	case free <= total/100+(4<<20):
+		return "磁盘空间严重不足，请尽快释放空间。不要删除待确认的成品。"
+	case free < total/20 || free < 256<<20:
+		return "可用空间低于总容量的 5% 或 256 MiB，请检查积压与磁盘容量。"
+	}
+	return ""
 }

@@ -41,6 +41,7 @@ type Engine struct {
 func randomSecret() string { var b [24]byte; rand.Read(b[:]); return hex.EncodeToString(b[:]) }
 func (i *Identity) command(ctx context.Context, mode string, args ...string) *exec.Cmd {
 	c := exec.CommandContext(ctx, i.executable, append([]string{mode, "--home=" + i.home}, args...)...)
+	prepareCommand(c)
 	// A user's existing Syncthing environment must not override this profile,
 	// its GUI listener, API key, database, logging or discovery settings.
 	for _, s := range os.Environ() {

@@ -22,6 +22,8 @@ var Commit = "dev"
 
 type App struct {
 	ctx               context.Context
+	setupOnly         bool
+	serveErr          chan error
 	cancel            context.CancelFunc
 	identity          *transport.Identity
 	journal, translog *localfile.Log
@@ -35,8 +37,9 @@ type App struct {
 	failures  int
 	revision  uint64
 
-	mu   sync.RWMutex // readers of the dashboard never wait on a network operation
-	view Snapshot
+	mu          sync.RWMutex // readers of the dashboard never wait on a network operation
+	view        Snapshot
+	lastSuccess map[string]*Activity
 }
 
 func (a *App) start() error {
@@ -92,32 +95,49 @@ func (a *App) configure(p profile.Profile) error {
 	// Closing the cleanup switch must remain possible if the marker file
 	// was lost. A restarted worker still has to validate the directory.
 	disabling := a.p.Epoch != "" && p.Epoch == ""
-	if !disabling {
-		if err := prepare(p, a.p.Mode == ""); err != nil {
-			return err
-		}
-	}
 	initial := a.p.Mode == ""
 	if initial && p.Role == profile.Server && p.Mode == "direct" {
+		if !profile.ValidAddress(p.Address) {
+			return errors.New("请填写本机的内网 IPv4 地址和有效端口")
+		}
 		ln, err := net.Listen("tcp4", p.Address)
 		if err != nil {
 			return fmt.Errorf("无法监听 %s，请用本机的内网 IP 和空闲端口", p.Address)
 		}
 		ln.Close()
 	}
+	if !disabling {
+		if err := prepare(p, initial); err != nil {
+			return err
+		}
+	}
 	changeCleanup := p.Epoch != a.p.Epoch
 	if changeCleanup {
 		a.stopWorkers()
 	}
-	if err := p.Save(); err != nil {
+	save := p.Save
+	if disabling {
+		save = p.SaveCleanupOff
+	}
+	if err := save(); err != nil {
 		if changeCleanup {
 			return errors.Join(err, a.syncWorkers(a.p))
 		}
 		return err
 	}
 	a.p = p
+	if a.setupOnly {
+		return nil
+	}
 	a.revision++
 	a.refresh(p)
+	if disabling {
+		if err := prepare(p, false); err != nil {
+			a.disconnect()
+			a.failed(err)
+			return nil
+		}
+	}
 	if err := a.syncWorkers(p); err != nil {
 		a.disconnect()
 		a.phase("error", err.Error())
@@ -147,11 +167,13 @@ type Action struct {
 	Address string `json:"address,omitempty"`
 	Invite  string `json:"invite,omitempty"`
 	Source  string `json:"source,omitempty"`
+	Archive string `json:"archive,omitempty"`
 	Enable  bool   `json:"enable,omitempty"`
 	Confirm string `json:"confirm,omitempty"`
 }
 type Result struct {
 	Message  string `json:"message,omitempty"`
+	File     string `json:"file,omitempty"`
 	URL      string `json:"url,omitempty"`
 	User     string `json:"user,omitempty"`
 	Password string `json:"password,omitempty"`
@@ -174,6 +196,12 @@ func (a *App) act(cmd Action) (Result, error) {
 		if !server || !empty {
 			break
 		}
+		dir, err := profile.ArchiveDir(cmd.Archive)
+		if err != nil {
+			return Result{}, err
+		}
+		p.Archive = dir
+		p.ArchiveBound = true
 		p.Mode = cmd.Mode
 		p.Address = strings.TrimSpace(cmd.Address)
 		return message("已建立服务端，请复制配对信息"), a.configure(p)
@@ -226,7 +254,7 @@ func (a *App) act(cmd Action) (Result, error) {
 			return Result{}, err
 		}
 		w.wake()
-		return message("已创建 " + name + "，请等待归档回执"), nil
+		return Result{Message: "已创建 " + name + "，请等待归档回执", File: name}, nil
 	case "cleanup":
 		if server || empty {
 			break
@@ -247,6 +275,9 @@ func (a *App) act(cmd Action) (Result, error) {
 		p.Epoch = ""
 		return message("已关闭自动清理，保留现场原件"), a.configure(p)
 	case "open":
+		if a.Snapshot().Runtime == "service" {
+			return Result{}, errors.New("服务模式下请复制路径，在本机资源管理器打开")
+		}
 		if empty {
 			break
 		}

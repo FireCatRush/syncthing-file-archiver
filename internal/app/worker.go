@@ -50,11 +50,10 @@ func folderFor(p profile.Profile) string {
 	if p.Role == profile.Client && p.Source != "" {
 		return p.Source
 	}
-	dir := "Archive"
-	if p.Role == profile.Client {
-		dir = "Drop"
+	if p.Role == profile.Server {
+		return p.ArchiveRoot()
 	}
-	path, _ := filepath.Abs(dir)
+	path, _ := filepath.Abs("Drop")
 	return path
 }
 
@@ -65,12 +64,23 @@ func prepare(p profile.Profile, initial bool) error {
 	if err := directory("state/channels"); err != nil {
 		return err
 	}
-	if initial || p.Role == profile.Server {
+	base, err := filepath.Abs(".")
+	if err != nil {
+		return err
+	}
+	if initial && ((p.Role == profile.Server && p.Archive == "") || (p.Role == profile.Client && p.Source == filepath.Join(base, "Drop"))) {
 		if err := directory(folderFor(p)); err != nil {
 			return err
 		}
 	}
-	if p.Role == profile.Client {
+	if err := checkSeparation(p, initial); err != nil {
+		return err
+	}
+	if p.Role == profile.Server {
+		if err := prepareArchive(p, initial); err != nil {
+			return err
+		}
+	} else {
 		if err := transfer.PrepareDrop(p.Source, p.Self, initial); err != nil {
 			return err
 		}
@@ -105,7 +115,12 @@ func (a *App) newWorker(p profile.Profile, l profile.Link) (*worker, error) {
 	if p.Role == profile.Client {
 		w.agent, e = ch.NewSender(l.Path, p.Epoch, p.Self)
 	} else {
-		w.agent, e = ch.NewReceiver(l.Payload, l.Path)
+		r, err := ch.NewReceiver(l.Payload, l.Path)
+		if err != nil {
+			return nil, err
+		}
+		r.CheckArchive = func() error { return verifyArchive(p) }
+		w.agent = r
 	}
 	if e != nil {
 		return nil, e

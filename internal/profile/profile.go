@@ -32,14 +32,16 @@ type Device struct {
 	Paused bool   `json:"paused,omitempty"`
 }
 type Profile struct {
-	Version int      `json:"version"`
-	Role    Role     `json:"role"`
-	Self    string   `json:"self"`
-	Mode    string   `json:"mode"`
-	Address string   `json:"address,omitempty"`
-	Source  string   `json:"source,omitempty"`
-	Devices []Device `json:"devices"`
-	Epoch   string   `json:"cleanupEpoch,omitempty"`
+	Version      int      `json:"version"`
+	Role         Role     `json:"role"`
+	Self         string   `json:"self"`
+	Mode         string   `json:"mode"`
+	Address      string   `json:"address,omitempty"`
+	Source       string   `json:"source,omitempty"`
+	Archive      string   `json:"archive,omitempty"`
+	ArchiveBound bool     `json:"archiveBound,omitempty"`
+	Devices      []Device `json:"devices"`
+	Epoch        string   `json:"cleanupEpoch,omitempty"`
 }
 type Link struct {
 	Device
@@ -64,7 +66,7 @@ func (p Profile) Links() []Link {
 		hash := sha256.Sum256([]byte(server + "/" + client))
 		key := hex.EncodeToString(hash[:16])
 		dir, _ := filepath.Abs(filepath.Join("state", "channels", key))
-		path, _ := filepath.Abs(filepath.Join("Archive", d.Name))
+		path, _ := filepath.Abs(filepath.Join(p.ArchiveRoot(), d.Name))
 		payload := filepath.Join(dir, "incoming")
 		if p.Role == Client {
 			path = p.Source
@@ -150,7 +152,33 @@ var safeName = regexp.MustCompile(`^[\p{L}\p{N}_-]{1,40}$`)
 var reserved = regexp.MustCompile(`(?i)^(CON|NUL|AUX|PRN|COM[0-9¹²³]|LPT[0-9¹²³])$`)
 var epochFormat = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
+// Validate also checks live paths. A structurally valid saved profile may
+// be loaded before its data disk is available so the dashboard can report
+// the failure and retry without adopting a different directory.
 func (p Profile) Validate() error {
+	if err := p.validateStored(); err != nil {
+		return err
+	}
+	if p.Role == Client {
+		dir, err := SourceDir(p.Source)
+		if err != nil {
+			return err
+		}
+		if dir != p.Source {
+			return errors.New("采集目录指向已改变，请先检查")
+		}
+	} else if p.Archive != "" {
+		dir, err := ArchiveDir(p.Archive)
+		if err != nil {
+			return err
+		}
+		if dir != p.Archive {
+			return errors.New("归档目录指向已改变，请先确认磁盘挂载")
+		}
+	}
+	return nil
+}
+func (p Profile) validateStored() error {
 	if p.Version != 3 || (p.Role != Client && p.Role != Server) {
 		return errors.New("不支持的版本或角色")
 	}
@@ -161,21 +189,14 @@ func (p Profile) Validate() error {
 		return errors.New("请选公共中继，或填写有效的内网 IPv4 和端口")
 	}
 	if p.Role == Client {
-		if len(p.Devices) != 1 || p.Source == "" || p.Devices[0].Paused {
+		if len(p.Devices) != 1 || !filepath.IsAbs(p.Source) || p.Devices[0].Paused || p.Archive != "" || p.ArchiveBound {
 			return errors.New("客户端必须配对一个服务端并选择发送目录")
 		}
 		if p.Epoch != "" && !epochFormat.MatchString(p.Epoch) {
 			return errors.New("清理设置无效，已拒绝启动")
 		}
-		dir, err := SourceDir(p.Source)
-		if err != nil {
-			return err
-		}
-		if dir != p.Source {
-			return errors.New("采集目录指向已改变，请先检查")
-		}
-	} else if p.Source != "" || p.Epoch != "" {
-		return errors.New("服务端不接受清理或采集设置")
+	} else if p.Source != "" || p.Epoch != "" || p.Archive != "" && (!filepath.IsAbs(p.Archive) || !p.ArchiveBound) {
+		return errors.New("服务端归档设置无效")
 	}
 	names := make(map[string]bool)
 	ids := map[string]bool{p.Self: true}
@@ -247,26 +268,54 @@ func SourceDir(input string) (string, error) {
 }
 func Load(role Role, self string) (Profile, error) {
 	p := Profile{Version: 3, Role: role, Self: self}
-	data, err := os.ReadFile(Config)
+	stored, err := ReadConfigured(role)
 	if errors.Is(err, os.ErrNotExist) {
 		return p, nil
 	}
 	if err != nil {
 		return p, err
 	}
+	if stored.Self != self {
+		return p, errors.New("设备身份与此目录的配置不符，请恢复原配置和密钥")
+	}
+	return stored, nil
+}
+
+// ReadConfigured does not create or modify files. The live worker additionally
+// authenticates the local device ID and validates all directories.
+func ReadConfigured(role Role) (Profile, error) {
 	var stored Profile
+	data, err := os.ReadFile(Config)
+	if err != nil {
+		return stored, err
+	}
 	if err = json.Unmarshal(data, &stored); err != nil {
-		return p, fmt.Errorf("配置文件损坏：%w", err)
+		return stored, fmt.Errorf("配置文件损坏：%w", err)
 	}
-	if stored.Self != self || stored.Role != role {
-		return p, errors.New("设备身份或角色与此目录的配置不符，请恢复原配置和密钥")
+	if stored.Role != role {
+		return stored, errors.New("当前应用与目录的角色不符，请检查安装位置")
 	}
-	return stored, stored.Validate()
+	return stored, stored.validateStored()
 }
 func (p Profile) Save() error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
+	return p.saveStored()
+}
+
+// SaveCleanupOff permits disabling cleanup even while the original volume
+// is disconnected. No worker may start before the full checks pass.
+func (p Profile) SaveCleanupOff() error {
+	if p.Role != Client || p.Epoch != "" {
+		return errors.New("只能关闭客户端清理")
+	}
+	if err := p.validateStored(); err != nil {
+		return err
+	}
+	return p.saveStored()
+}
+func (p Profile) saveStored() error {
 	b, e := json.MarshalIndent(p, "", "  ")
 	if e != nil {
 		return e

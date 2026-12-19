@@ -16,6 +16,8 @@ import (
 type Receiver struct {
 	*Channel
 	incoming, archive *os.Root
+	// CheckArchive verifies the configured root before committing a receipt.
+	CheckArchive func() error
 }
 
 func (q *Channel) NewReceiver(incoming, archive string) (*Receiver, error) {
@@ -28,7 +30,7 @@ func (q *Channel) NewReceiver(incoming, archive string) (*Receiver, error) {
 		in.Close()
 		return nil, err
 	}
-	return &Receiver{q, in, out}, nil
+	return &Receiver{Channel: q, incoming: in, archive: out}, nil
 }
 func (r *Receiver) Close() error {
 	return errors.Join(r.incoming.Close(), r.archive.Close())
@@ -99,7 +101,27 @@ func auditFile(root *os.Root, relative, expected string) (bool, error) {
 	return hash == expected, err
 }
 
+func (r *Receiver) checkDestination() error {
+	if r.CheckArchive != nil {
+		if err := r.CheckArchive(); err != nil {
+			return fmt.Errorf("归档根目录未通过检查，暂停回执：%v", err)
+		}
+	}
+	pinned, err := r.archive.Stat(".")
+	if err != nil {
+		return err
+	}
+	current, err := os.Lstat(r.archive.Name())
+	if err != nil || !current.IsDir() || !os.SameFile(current, pinned) {
+		return errors.New("设备归档目录已移动或被替换，请恢复原目录并重新连接")
+	}
+	return nil
+}
+
 func (r *Receiver) archiveOne(h Request, key, id string) error {
+	if err := r.checkDestination(); err != nil {
+		return err
+	}
 	local, err := checkName(h.File)
 	if err != nil {
 		return err
@@ -165,6 +187,9 @@ func (r *Receiver) archiveOne(h Request, key, id string) error {
 		}
 		if currentID != id {
 			return errors.New("投递记录已更新，等待下一轮复核")
+		}
+		if err = r.checkDestination(); err != nil {
+			return err
 		}
 		if err = localfile.Write(r.receiptPath(key), []byte(id+"\n")); err != nil {
 			return err

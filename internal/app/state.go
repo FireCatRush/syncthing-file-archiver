@@ -21,33 +21,40 @@ type Activity struct {
 }
 type DeviceState struct {
 	profile.Device
-	Path       string              `json:"path"`
-	Connected  bool                `json:"connected"`
-	Connection string              `json:"connection"`
-	Progress   *transport.Progress `json:"progress,omitempty"`
-	Pending    int                 `json:"pending"`
-	State      string              `json:"state"`
-	Error      string              `json:"error,omitempty"`
-	Last       *Activity           `json:"last,omitempty"`
+	Path         string              `json:"path"`
+	Connected    bool                `json:"connected"`
+	Connection   string              `json:"connection"`
+	Progress     *transport.Progress `json:"progress,omitempty"`
+	Pending      int                 `json:"pending"`
+	State        string              `json:"state"`
+	Error        string              `json:"error,omitempty"`
+	Last         *Activity           `json:"last,omitempty"`
+	LastSuccess  *Activity           `json:"lastSuccess,omitempty"`
+	OfflineSince time.Time           `json:"offlineSince,omitzero"`
+	PendingSince time.Time           `json:"pendingSince,omitzero"`
 }
 type Snapshot struct {
-	Version    string        `json:"version"`
-	Syncthing  string        `json:"syncthing"`
-	Role       profile.Role  `json:"role"`
-	ID         string        `json:"id"`
-	Mode       string        `json:"mode"`
-	Address    string        `json:"address"`
-	Invite     string        `json:"invite"`
-	Path       string        `json:"path"`
-	Engine     string        `json:"engine"`
-	Error      string        `json:"error,omitempty"`
-	Relay      bool          `json:"relay"`
-	Cleanup    bool          `json:"cleanup"`
-	HasReceipt bool          `json:"hasReceipt"`
-	Free       uint64        `json:"free"`
-	Total      uint64        `json:"total"`
-	Devices    []DeviceState `json:"devices"`
-	Activity   []Activity    `json:"activity"`
+	Version     string        `json:"version"`
+	Runtime     string        `json:"runtime"`
+	Platform    string        `json:"platform"`
+	StartedAt   time.Time     `json:"startedAt"`
+	DiskWarning string        `json:"diskWarning,omitempty"`
+	Syncthing   string        `json:"syncthing"`
+	Role        profile.Role  `json:"role"`
+	ID          string        `json:"id"`
+	Mode        string        `json:"mode"`
+	Address     string        `json:"address"`
+	Invite      string        `json:"invite"`
+	Path        string        `json:"path"`
+	Engine      string        `json:"engine"`
+	Error       string        `json:"error,omitempty"`
+	Relay       bool          `json:"relay"`
+	Cleanup     bool          `json:"cleanup"`
+	HasReceipt  bool          `json:"hasReceipt"`
+	Free        uint64        `json:"free"`
+	Total       uint64        `json:"total"`
+	Devices     []DeviceState `json:"devices"`
+	Activity    []Activity    `json:"activity"`
 }
 
 func (a *App) Snapshot() Snapshot {
@@ -83,7 +90,12 @@ func (a *App) refresh(p profile.Profile) {
 		if d.Paused {
 			d.Connected = false
 			d.Progress = nil
+			d.OfflineSince = time.Time{}
+			d.Error = ""
 			d.State = "paused"
+		}
+		if a.lastSuccess != nil {
+			d.LastSuccess = a.lastSuccess[l.Name]
 		}
 		for j := range v.Activity {
 			if v.Activity[j].Device == l.Name {
@@ -110,6 +122,7 @@ func (a *App) phase(state, msg string) {
 		for i := range a.view.Devices {
 			a.view.Devices[i].Connected = false
 			a.view.Devices[i].Progress = nil
+			a.view.Devices[i].observeConnection(time.Now())
 		}
 	}
 }
@@ -118,7 +131,13 @@ func (a *App) pending(id string, n int) {
 	defer a.mu.Unlock()
 	for i, d := range a.view.Devices {
 		if d.ID == id {
-			a.view.Devices[i].Pending = n
+			peer := &a.view.Devices[i]
+			if n == 0 {
+				peer.PendingSince = time.Time{}
+			} else if peer.PendingSince.IsZero() {
+				peer.PendingSince = time.Now()
+			}
+			peer.Pending = n
 		}
 	}
 }
@@ -137,6 +156,7 @@ func (a *App) event(d profile.Device, e transfer.Event) {
 	for i, entry := range a.view.Devices {
 		if entry.ID == d.ID {
 			a.view.Devices[i].Last = &item
+			a.view.Devices[i].LastSuccess = a.lastSuccess[d.Name]
 		}
 	}
 	data, _ := json.Marshal(item)
@@ -146,6 +166,12 @@ func (a *App) event(d profile.Device, e transfer.Event) {
 	fmt.Printf("%s %-9s [%s] %q %s\n", e.Time.Format("15:04:05"), e.Stage, d.Name, e.File, e.Detail)
 }
 func (a *App) record(item Activity) {
+	if item.Stage == "ARCHIVED" || item.Stage == "ACK" {
+		if a.lastSuccess == nil {
+			a.lastSuccess = make(map[string]*Activity)
+		}
+		a.lastSuccess[item.Device] = &item
+	}
 	if item.Stage == "ACK" {
 		a.view.HasReceipt = true
 	}
@@ -155,7 +181,12 @@ func (a *App) record(item Activity) {
 	}
 }
 func (a *App) history() {
-	f, err := os.Open("state/activity.log")
+	for _, file := range []string{"state/activity.log.1", "state/activity.log"} {
+		a.readHistory(file)
+	}
+}
+func (a *App) readHistory(path string) {
+	f, err := os.Open(path)
 	if err != nil {
 		return
 	}
@@ -181,6 +212,13 @@ func printStatus(v Snapshot) {
 			fmt.Println("清理  关闭，保留原件")
 		}
 	}
+	fmt.Println("运行方式 ", map[string]string{"desktop": "用户后台", "systemd": "systemd 服务", "service": "Windows 系统服务", "foreground": "前台"}[v.Runtime])
+	if !v.StartedAt.IsZero() {
+		fmt.Println("本次启动 ", v.StartedAt.Local().Format(time.DateTime))
+	}
+	if v.DiskWarning != "" {
+		fmt.Println("磁盘提醒 ", v.DiskWarning)
+	}
 	if v.Error != "" {
 		fmt.Println("提示 ", v.Error)
 	}
@@ -198,6 +236,9 @@ func printStatus(v Snapshot) {
 		fmt.Printf("%s  %s  待确认 %d", d.Name, label, d.Pending)
 		if d.Progress != nil && d.Connected {
 			fmt.Printf("  同步 %.1f%%", d.Progress.Completion)
+		}
+		if d.LastSuccess != nil {
+			fmt.Printf("  最近%s %s", map[bool]string{true: "归档", false: "回执"}[v.Role == profile.Server], d.LastSuccess.Time.Local().Format(time.DateTime))
 		}
 		if d.Error != "" {
 			fmt.Printf("  %s", d.Error)
