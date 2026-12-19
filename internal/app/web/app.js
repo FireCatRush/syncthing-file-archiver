@@ -328,12 +328,13 @@ function trackTrial(v, connected) {
 // keyboard user's focus remain intact even as transfer progress changes.
 function updateRows(root, template, data, empty, renderRow) {
   if (!data.length) {
-    if (!root.querySelector(".empty")) {
-      const note = document.createElement("p");
+    let note = root.querySelector(".empty");
+    if (!note) {
+      note = document.createElement("p");
       note.className = "empty";
-      note.textContent = empty;
       root.replaceChildren(note);
     }
+    setText(note, empty);
     return;
   }
   const old = new Map(Array.from(root.children, node => [node.dataset.key, node]));
@@ -385,7 +386,7 @@ function devices(list, server, canOpen) {
     el(".percent").value = percent;
     const bytes = d.progress?.needBytes;
     const pending = d.pending + (server ? " 份待归档" : " 份待确认");
-    const wait = d.pending && elapsed(d.pendingSince);
+    const wait = d.pending && Date.now() - Date.parse(d.pendingSince) >= 60000 && elapsed(d.pendingSince);
     set(".progressLabel", syncing ? "同步 " + percentage(percent, percent === 100 && !bytes) + (bytes > 0 ? " · 剩余 " + size(bytes) : "") : "数据同步 —");
     set(".waiting", pending + (wait ? " · 持续 " + wait : ""));
     const latest = d.lastSuccess;
@@ -418,7 +419,8 @@ function activity(items, server) {
     if (!groups.has(key)) groups.set(key, {key, events: []});
     groups.get(key).events.push(item);
   }
-  const empty = server ? "尚无归档记录。请在客户端发送测试文件。" : "尚无回传记录。连接后请先发送测试文件。";
+  const empty = server ? "尚无归档记录。请在客户端发送测试文件。" :
+    trial ? "测试文件已创建，登记后会在这里显示进度。" : "尚无回传记录。连接后请先发送测试文件。";
   updateRows($("activity"), "eventRow", [...groups.values()], empty, (row, {events}) => {
     const item = events[0];
     const el = selector => row.querySelector(selector);

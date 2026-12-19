@@ -149,8 +149,9 @@ func (s *Sender) Reconcile(ctx context.Context) (pending int, again bool) {
 		mark := stamp(st)
 		next[name] = mark
 		if s.last[name] != mark || time.Since(st.ModTime()) < 3*time.Second {
+			// An observation is not a new delivery. Reopening a worker after
+			// a policy change must not turn retained files into backlog.
 			again = true
-			pending++
 			return nil
 		}
 		if s.completed[key] == mark {
