@@ -1,10 +1,24 @@
-# v3.0.0-rc.3 候选版验证记录
+# v3.0.0-rc.3 预发布版验证记录
 
-2026-12-20，Go 1.27.5，原版 Syncthing 2.2.0。使用全新身份和合成文件。所有“通过”都限定在所述环境和样本内。本页记录开发预览的试验，最终运行包另按 `manifest.json` 中的提交和摘要复核，见[集成 PR](https://github.com/FireCatRush/syncthing-file-archiver/pull/4)。
+2026-12-20，Go 1.27.5，原版 Syncthing 2.2.0。使用全新身份和合成文件。所有“通过”都限定在所述环境和样本内。下文分开记录公开附件、同一提交的本地构建与开发预览。
 
 **可以先在独立目录试用。** 建议先保留原件，在接收端读回首份文件，核对两端记录，再评估清理。首次使用公共中继可能等待数分钟。真实无人登录开机、持续断网或满盘、突然断电后的恢复仍需在目标环境验收。
 
-## RK3588S 经公共中继回传到 Windows
+## 公开附件与最终运行包
+
+[RC.3 下载页](https://github.com/FireCatRush/syncthing-file-archiver/releases/tag/v3.0.0-rc.3)对应提交 [dbb6ee05](https://github.com/FireCatRush/syncthing-file-archiver/commit/dbb6ee051aa82efd2ecadf7ee9b71366af52665a)。[标签构建与验包](https://github.com/FireCatRush/syncthing-file-archiver/actions/runs/50547225488)在 Ubuntu 生成运行包，Windows 和 Ubuntu 分别验证了同一组附件。发布后通过未登录的链接逐项下载，核对了四个运行包、源码包、清单和校验表。七份文件均与实测构建的 SHA-256 一致。GitHub 另列出两份自动生成的源码压缩包。
+
+公开下载后另做了三组本机回环试传。Windows x64 使用下载的服务端和客户端，WSL2 使用下载的 Linux x64 客户端及经 QEMU 运行的 ARM64 客户端，分别连接临时 Linux 测试接收程序。三组都验证了两台设备投递同名文件、默认保留、按回执清理、离线积压和重启补传。Windows 还验证了后台进程恢复与主动停止。下表中的中继和资源记录来自发布前对同一摘要运行包的实机测试。
+
+| 最终包复验 | 结果 |
+| --- | --- |
+| RK3588S 首次配对 | 先等 Windows 加入公共中继，再启动全新身份的 Linux 客户端。这次约 2 秒后自动连通。两端分别显示 `relay-server` 和 `relay-client`，首次连接时间不作保证 |
+| 按回执清理 | 第一份试传 `ACK → KEEP`。开启清理后第二份 `ACK → DELETED`，第一份原件和两份独立归档保留。随后关闭清理 |
+| 总字节数未变 | 16 KiB 样例和空文件以 `.part` 名称放置约 24 秒未登记。改名时目录总量不变，两份均在改名约 8.8 秒后收到回执。核对原件与归档摘要一致，待确认归零 |
+| 空闲资源 | ARM64 客户端和 Syncthing 经中继空闲 201.56 秒，合计约占单核 0.109%，平均 RSS 57.78 MiB。只读采样方法见[资源记录](performance.md) |
+| 其他验证 | Chrome 158 与 Edge 159 各完成 18 项操作及 52 个视图检查。Windows 后台、Linux x64、ARM64 模拟、临时用户服务重启与短时满盘恢复通过。详见[集成验收](https://github.com/FireCatRush/syncthing-file-archiver/pull/4#issuecomment-7874945829) |
+
+## 开发预览的 RK3588S 中继测试
 
 客户端运行于 Ubuntu 20.04.6 ARM64，Linux 5.10.160，发送和工作目录位于 OverlayFS。由临时 systemd 用户单元运行，不注册开机启动。Windows x64 使用独立的无界面接收进程。两端均为 `118cf48` 对应的开发预览，包摘要和采样方法见[资源记录](performance.md)。测试后停止两端临时进程。
 
@@ -22,7 +36,7 @@
 
 六份文件均有独立归档，收到回执的投递 ID 和服务端归档记录一致。最终待确认数为零，测试实例清理已关闭。时间包含检测、传输、写入和回执等环节，以单次观察为准。
 
-## 其他回归
+## 开发预览的其他回归
 
 | 环境 | 验证内容 |
 | --- | --- |
@@ -35,6 +49,6 @@
 
 ## 下一次如何复验
 
-1. 对照[发布清单](../../releasing.md)检查四份运行包、源码包、清单和摘要。针对同一提交执行 `./scripts/check.ps1 -Offline -ReleaseDir releases/v3.0.0-rc.3`，保留结果和实际包摘要。回环测试不会替用户安装系统服务。
+1. 对照[发布清单](../../releasing.md)检查四份运行包、源码包、清单和摘要。检出 `v3.0.0-rc.3` 标签后，在干净的工作区执行 `./scripts/check.ps1 -Offline -ReleaseDir releases/v3.0.0-rc.3`，保留结果和实际包摘要。回环测试不会替用户安装系统服务。
 2. 在允许使用公共发现和中继的网络，按[接收端](../../server/windows-amd64/README.md)与[现场端](../../client/linux-arm64/README.md)教程投递无敏感内容的样例。先等服务端加入中继。两端互联后，执行 `./client probe --wait`，同时核对原件、独立归档与同名回执。使用保留和清理两种设置时分别记录同一批样例的最终状态。
-3. 在允许停机的维护窗口验证开机时数据盘就绪顺序、后台自动恢复、离线积压和空间告警。持续运行后再观察资源和完整性，跟踪[性能与长期运行](https://github.com/FireCatRush/syncthing-file-archiver/issues/7)。对外报告只保留脱敏结果，勿附设备 ID、网络地址、原始日志和真实样本。
+3. 在允许停机的维护窗口按[现场验收清单](https://github.com/FireCatRush/syncthing-file-archiver/issues/3)验证开机时数据盘就绪顺序、后台自动恢复、离线积压和空间告警。持续运行后再观察资源和完整性，跟踪[性能与长期运行](https://github.com/FireCatRush/syncthing-file-archiver/issues/7)。对外报告只保留脱敏结果，勿附设备 ID、网络地址、原始日志和真实样本。

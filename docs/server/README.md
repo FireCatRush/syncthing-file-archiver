@@ -2,7 +2,9 @@
 
 一台 Windows x64 电脑可以接收多台[现场客户端](../client/README.md)的文件。每台设备独立配对、独立归档。建议将程序放在固定本地磁盘上，归档使用支持硬链接的 NTFS。
 
-本页适用于 **v3.0.0-rc.3 候选包**。[Windows x64 部署手册](windows-amd64/README.md)包含解压、启动和日常检查。下载的是 RC.2 时请查看 [RC.2 服务端手册](https://github.com/FireCatRush/syncthing-file-archiver/blob/v3.0.0-rc.2/docs/server/windows-amd64/README.md)。
+**[下载 Windows x64 服务端 v3.0.0-rc.3](https://github.com/FireCatRush/syncthing-file-archiver/releases/download/v3.0.0-rc.3/sfa-server-windows-amd64-v3.0.0-rc.3.zip)** · [校验文件](https://github.com/FireCatRush/syncthing-file-archiver/releases/download/v3.0.0-rc.3/SHA256SUMS) · [预发布说明](https://github.com/FireCatRush/syncthing-file-archiver/releases/tag/v3.0.0-rc.3)
+
+完整解压后双击 `SFA.exe`。参见 [Windows x64 部署手册](windows-amd64/README.md)。升级前请先查阅[迁移与回退](../migration.md)，RC.2 无法直接读取新版归档配置。仍在使用旧包时请查看 [RC.2 服务端手册](https://github.com/FireCatRush/syncthing-file-archiver/blob/v3.0.0-rc.2/docs/server/windows-amd64/README.md)。
 
 ## 选择连接方式
 

@@ -2,15 +2,17 @@
 
 从这台设备发送成品文件。一个客户端只连接一个[服务端](../server/README.md)。每台设备都从原始运行包独立解压，首次运行会生成自己的 ID。请勿复制已配对设备的 `state/`。
 
-本页适用于 **v3.0.0-rc.3 候选包**。下载的是 RC.2 时请查看 [RC.2 客户端手册](https://github.com/FireCatRush/syncthing-file-archiver/blob/v3.0.0-rc.2/docs/client/README.md)。
+**客户端 v3.0.0-rc.3 预发布版** · [校验文件](https://github.com/FireCatRush/syncthing-file-archiver/releases/download/v3.0.0-rc.3/SHA256SUMS) · [预发布说明](https://github.com/FireCatRush/syncthing-file-archiver/releases/tag/v3.0.0-rc.3)
+
+建议与同版本服务端配对。升级前请先查阅[迁移与回退](../migration.md)，沿用配置会保留原清理开关。仍在使用旧包时请查看 [RC.2 客户端手册](https://github.com/FireCatRush/syncthing-file-archiver/blob/v3.0.0-rc.2/docs/client/README.md)。
 
 ## 选择客户端
 
-| 现场设备 | 分步安装 | 首次试用 | 后台运行 |
-| --- | --- | --- | --- |
-| Windows x64 | [Windows 客户端](windows-amd64/README.md) | 双击 `SFA.exe` | 默认在用户后台运行 |
-| Linux `x86_64`，Intel 或 AMD | [Linux x64 客户端](linux-amd64/README.md) | `./start.sh` | `./install.sh` |
-| Linux `aarch64`，如 RK3588 | [Linux ARM64 客户端](linux-arm64/README.md) | `./start.sh` | `./install.sh` |
+| 现场设备 | 下载 RC.3 | 分步安装 | 首次试用 | 后台运行 |
+| --- | --- | --- | --- | --- |
+| Windows x64 | [Windows ZIP](https://github.com/FireCatRush/syncthing-file-archiver/releases/download/v3.0.0-rc.3/sfa-client-windows-amd64-v3.0.0-rc.3.zip) | [Windows 客户端](windows-amd64/README.md) | 双击 `SFA.exe` | 默认在用户后台运行 |
+| Linux `x86_64`，Intel 或 AMD | [Linux x64](https://github.com/FireCatRush/syncthing-file-archiver/releases/download/v3.0.0-rc.3/sfa-client-linux-amd64-v3.0.0-rc.3.tar.gz) | [Linux x64 客户端](linux-amd64/README.md) | `./start.sh` | `./install.sh` |
+| Linux `aarch64`，如 RK3588 | [Linux ARM64](https://github.com/FireCatRush/syncthing-file-archiver/releases/download/v3.0.0-rc.3/sfa-client-linux-arm64-v3.0.0-rc.3.tar.gz) | [Linux ARM64 客户端](linux-arm64/README.md) | `./start.sh` | `./install.sh` |
 
 向接收电脑索取整段 `SFA3/…` 配对信息。首次试用建议用空的默认 `Drop/`，粘贴配对信息后，把完整的本机设备 ID 交回服务端。对方添加后，确认显示「已连接」。
 

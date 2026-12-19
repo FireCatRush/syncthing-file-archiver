@@ -6,26 +6,22 @@
 
 适合监测站、工控机和 RK3588。客户端只监听指定目录，现场无需另存一份发送副本。默认保留原件。若要释放磁盘空间，可在收到归档回执并复核通过后，逐份自动清理。
 
-## 下载预发布版 v3.0.0-rc.2
+## 下载预发布版 [v3.0.0-rc.3](https://github.com/FireCatRush/syncthing-file-archiver/releases/tag/v3.0.0-rc.3)
 
-先为接收电脑选一个**服务端**，再为每台现场设备选一个**客户端**。运行包已包含原版 Syncthing。Linux 可用 `uname -m` 查看架构。
+先为接收电脑下载一份**服务端**，再为每台现场设备选一份**客户端**。四个包均包含原版 Syncthing。Linux 可用 `uname -m` 查看架构。
 
-| 用途 | 设备 | 下载 RC.2 | 对应手册 |
+| 用途 | 设备 | 下载 RC.3 | 对应手册 |
 | --- | --- | --- | --- |
-| 接收与归档 | Windows x64，建议本地 NTFS | [服务端 ZIP](https://github.com/FireCatRush/syncthing-file-archiver/releases/download/v3.0.0-rc.2/sfa-server-windows-amd64-v3.0.0-rc.2.zip) | [Windows 服务端](https://github.com/FireCatRush/syncthing-file-archiver/blob/v3.0.0-rc.2/docs/server/windows-amd64/README.md) |
-| 现场回传 | Windows x64 | [客户端 ZIP](https://github.com/FireCatRush/syncthing-file-archiver/releases/download/v3.0.0-rc.2/sfa-client-windows-amd64-v3.0.0-rc.2.zip) | [Windows 客户端](https://github.com/FireCatRush/syncthing-file-archiver/blob/v3.0.0-rc.2/docs/client/windows-amd64/README.md) |
-| 现场回传 | Linux `x86_64` | [客户端 x64](https://github.com/FireCatRush/syncthing-file-archiver/releases/download/v3.0.0-rc.2/sfa-client-linux-amd64-v3.0.0-rc.2.tar.gz) | [Linux x64](https://github.com/FireCatRush/syncthing-file-archiver/blob/v3.0.0-rc.2/docs/client/linux-amd64/README.md) |
-| 现场回传 | Linux `aarch64`，如 RK3588 | [客户端 ARM64](https://github.com/FireCatRush/syncthing-file-archiver/releases/download/v3.0.0-rc.2/sfa-client-linux-arm64-v3.0.0-rc.2.tar.gz) | [Linux ARM64](https://github.com/FireCatRush/syncthing-file-archiver/blob/v3.0.0-rc.2/docs/client/linux-arm64/README.md) |
+| 接收与归档 | Windows x64，建议本地 NTFS | [服务端 ZIP](https://github.com/FireCatRush/syncthing-file-archiver/releases/download/v3.0.0-rc.3/sfa-server-windows-amd64-v3.0.0-rc.3.zip) | [Windows 服务端](docs/server/windows-amd64/README.md) |
+| 现场回传 | Windows x64 | [客户端 ZIP](https://github.com/FireCatRush/syncthing-file-archiver/releases/download/v3.0.0-rc.3/sfa-client-windows-amd64-v3.0.0-rc.3.zip) | [Windows 客户端](docs/client/windows-amd64/README.md) |
+| 现场回传 | Linux `x86_64`，Intel 或 AMD | [客户端 x64](https://github.com/FireCatRush/syncthing-file-archiver/releases/download/v3.0.0-rc.3/sfa-client-linux-amd64-v3.0.0-rc.3.tar.gz) | [Linux x64](docs/client/linux-amd64/README.md) |
+| 现场回传 | Linux `aarch64`，如 RK3588 | [客户端 ARM64](https://github.com/FireCatRush/syncthing-file-archiver/releases/download/v3.0.0-rc.3/sfa-client-linux-arm64-v3.0.0-rc.3.tar.gz) | [Linux ARM64](docs/client/linux-arm64/README.md) |
 
-RC.2 在 Windows 上双击 `Start.cmd`，Linux 上运行 `./start.sh`。请保留启动窗口。
+[SHA-256 校验值](https://github.com/FireCatRush/syncthing-file-archiver/releases/download/v3.0.0-rc.3/SHA256SUMS) · [构建清单](https://github.com/FireCatRush/syncthing-file-archiver/releases/download/v3.0.0-rc.3/manifest.json) · [发行说明](docs/releases/v3.0.0-rc.3.md) · [验证记录](docs/validation/v3/rc.3.md)
 
-[GitHub 发布页](https://github.com/FireCatRush/syncthing-file-archiver/releases/tag/v3.0.0-rc.2) · [SHA-256 校验值](https://github.com/FireCatRush/syncthing-file-archiver/releases/download/v3.0.0-rc.2/SHA256SUMS) · [RC.2 验证记录](docs/validation/v3/rc.2.md)
+> **升级前请备份。** RC.3 首次绑定归档目录后会升级服务端配置，RC.2 无法直接读取。请看[迁移与回退](docs/migration.md)。新安装默认保留原件，沿用配置会保留原清理开关。首次试用建议两端都用 RC.3 和独立空目录。
 
-## 试用 v3.0.0-rc.3
-
-> 本分支为开发中的候选版，尚未公开发布。下文的 Windows 托盘、Linux 服务安装和等待回执命令需要 RC.3 运行包。两端请用同一版本并在独立目录试传。
->
-> [本地构建](docs/development.md#常用命令) · [选包与版本说明](docs/releases/v3.0.0-rc.3.md) · [验收记录](docs/validation/v3/rc.3.md)
+## 快速上手
 
 ### 收到第一份回执
 
@@ -73,7 +69,7 @@ Linux 前台试用先按 `Ctrl+C` 停止，再安装服务。两端都要运行�
 
 空闲时程序降低查询频率。成品改名或回执到达时，Syncthing 事件直接唤醒相关设备。后台还会定期复查，防止漏掉变动。无需一直打开管理页，也不用给应用另设扫描任务。
 
-在一台 RK3588S 上，中继连接空闲约 200 秒时，客户端和 Syncthing 合计平均占用约 0.125% 的单核 CPU、55.8 MiB 常驻内存。这是一次短时观测，具体用量随设备、数据量和网络变化。
+在一台 RK3588S 上用[本次发布包](docs/validation/v3/rc.3.md#公开附件与最终运行包)连接中继，空闲约 202 秒时，客户端和 Syncthing 合计平均占用约 0.11% 的单核 CPU、57.8 MiB 常驻内存。这是一次短时观测，具体用量随设备、数据量和网络变化。
 
 现场电脑资源紧张时，先看[后台用量与可选限额](docs/resources.md)和[实测数据](docs/validation/v3/performance.md)。Linux 支持使用 systemd 对整个客户端和传输进程试设 CPU 配额、内存回收阈值。默认配置不改系统限额。
 

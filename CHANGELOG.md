@@ -1,6 +1,6 @@
 # 更新记录
 
-## v3.0.0-rc.3 · 候选版
+## [v3.0.0-rc.3](https://github.com/FireCatRush/syncthing-file-archiver/releases/tag/v3.0.0-rc.3) · 2026-12-20 预发布版
 
 - Windows 服务端和客户端新增 `SFA.exe`。双击后由托盘管理，关闭网页可继续传输。可选登录启动，另提供需要管理员权限的 Windows 服务。
 - Linux x64、ARM64 客户端新增 `install.sh` 和 systemd 管理命令，保留 `start.sh` 前台试用。两端新增 `doctor` 和 `logs`，便于排查后台异常。
@@ -11,7 +11,7 @@
 
 **升级注意**　新安装默认保留原件。沿用配置会保留已有清理设置。服务端首次成功绑定归档目录后将配置格式升级到第 4 版，配对协议仍为 `SFA3`。RC.2 服务端无法直接读取新配置。先停用旧启动方式并备份完整实例及外部数据目录，回退时成套恢复。
 
-[候选版说明](docs/releases/v3.0.0-rc.3.md) · [验证范围](docs/validation/v3/rc.3.md) · [迁移与回退](docs/migration.md)
+[预发布说明](docs/releases/v3.0.0-rc.3.md) · [验证范围](docs/validation/v3/rc.3.md) · [迁移与回退](docs/migration.md)
 
 ## v3.0.0-rc.2 · 2026-12-18
 
