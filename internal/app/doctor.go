@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strings"
 	"time"
 
 	"syncthing-file-archiver/internal/profile"
@@ -73,17 +74,44 @@ func doctor(role profile.Role) error {
 			case d.Paused:
 				fmt.Printf("设备 %d 已暂停\n", i+1)
 			case !d.Connected:
-				problems = append(problems, fmt.Errorf("设备 %d 未连接，请核对配对和网络", i+1))
+				problems = append(problems, fmt.Errorf("设备 %d 未连接，%s", i+1, snap.waitingHint(d, time.Now())))
 			case d.Last.NeedsReview():
 				problems = append(problems, fmt.Errorf("设备 %d 最近一条记录需要核对（%s），请在本机查看 logs", i+1, d.Last.Stage))
 			case d.Error != "":
 				problems = append(problems, fmt.Errorf("设备 %d 同步异常，请检查目录和磁盘", i+1))
 			default:
-				fmt.Printf("设备 %d 已连通 · 本机待确认 %d\n", i+1, d.Pending)
+				route := ""
+				if strings.HasPrefix(strings.ToLower(d.Connection), "relay-") {
+					route = " · 中继"
+				}
+				fmt.Printf("设备 %d 已连通%s · 本机待确认 %d\n", i+1, route, d.Pending)
 			}
 		}
 	}
 	return errors.Join(problems...)
+}
+
+// Only reveal connection state here. A relay listener can be ready before
+// the peers meet, and a peer session can outlive the local listener.
+func (v Snapshot) waitingHint(d DeviceState, now time.Time) string {
+	switch {
+	case d.Paused || d.Connected:
+		return ""
+	case v.Mode != "relay" || v.Engine != "ready" || v.Error != "":
+		return "请核对配对和网络"
+	case !v.Relay:
+		return "等待本机加入公共中继，请检查出站网络"
+	case d.OfflineSince.IsZero() || now.Sub(d.OfflineSince) < 3*time.Minute:
+		return "本机已加入公共中继，等待对端上线。请核对两端设备 ID 和暂停状态"
+	default:
+		command := "./client reconnect"
+		if v.Role == profile.Server {
+			command = "reconnect"
+		} else if runtime.GOOS == "windows" {
+			command = ".\\client.exe reconnect"
+		}
+		return "本机已加入公共中继。请核对两端设备 ID 和暂停状态，两端均已加入中继时可在客户端执行一次「" + command + "」。待确认的原件会保留"
+	}
 }
 
 // NeedsReview keeps diagnostics and tray status consistent, including a

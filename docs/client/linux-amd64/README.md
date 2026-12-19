@@ -21,6 +21,8 @@ cd sfa-client-linux-amd64
 
 只需预先配对可用 `./client setup`，不会启动传输。已有配对会沿用。试用后要切换到后台，先停止前台，再执行所选的 `./install.sh` 命令。无需修改 `.bashrc`，也不要另加重复启动脚本。
 
+跨网试传前先看 `./client status`。本机加入中继后，还要等「服务端」一行显示已连接，连接类型通常是 `relay-client` 或 `relay-server`。若两端都已加入中继，三分钟后仍未互联，先核对配对 ID、暂停状态与网络，再在客户端执行一次 `./client reconnect`。可用 `./client doctor` 查看不含设备 ID 的诊断。
+
 ## 数据放在哪里
 
 默认只发送 `sfa-client-linux-amd64/Drop/` 里的成品和子目录。`./client status` 的「目录」显示当前实际监听位置。

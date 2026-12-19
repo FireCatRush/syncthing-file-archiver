@@ -209,13 +209,18 @@ function pairing(v, server, list, connected, canOpen) {
   const hasArchive = list.some(d => d.lastSuccess) || v.activity?.some(e => e.stage === "ARCHIVED");
   const needsPair = server ? !list.length : !connected && !v.hasReceipt;
   if (!manualPair) expandPair(needsPair);
+  const linkedByRelay = list.some(d => !d.paused && d.connected && d.connection?.toLowerCase().includes("relay"));
   text("network", v.mode === "direct" ? "直连 · " + v.address :
+    linkedByRelay ? "设备已通过中继连接" :
     v.relay ? "已加入公共中继" : "跨网回传 · 等待中继");
   text("infoTitle", server ? "配对信息" : "本机设备 ID");
-  text("pairTitle", server ? "将配对信息发给可信客户端" : "把这台设备的 ID 发给服务端管理员");
+  const waitingForRelay = server && v.mode === "relay" && !v.relay && !connected;
+  text("pairTitle", waitingForRelay ? "等待本机加入公共中继" :
+    server ? "将配对信息发给可信客户端" : "把这台设备的 ID 发给服务端管理员");
   text("copyText", server ? "复制配对信息" : "复制设备 ID");
   text("pairValue", server ? v.invite : v.id);
-  text("pairHelp", server ?
+  text("pairHelp", waitingForRelay ?
+    "请先等本机显示「已加入公共中继」，再把配对信息发给客户端。" : server ?
     "客户端粘贴后会显示自己的设备 ID。核对完整 ID，再点击「添加设备」。" :
     "请对方在服务端点击「添加设备」，填写这个 ID。两端保持运行，连接成功后发送测试文件。");
   text("mainText", server ? "添加设备" : "发送测试文件");
@@ -246,6 +251,9 @@ function nextAction(v, server, list, connected, hasArchive) {
     } else if (!server && connected && !v.hasReceipt) {
       next = list.some(d => d.pending) ? "正在等待归档回执。同步到 100% 后还需核验归档，请保留原件。" :
         "已连接。请先发送一份测试文件，看到「收到回执」后核对服务端归档。";
+    } else if (!connected && v.mode === "relay" && v.relay &&
+        list.some(d => !d.paused && d.offlineSince && Date.now() - Date.parse(d.offlineSince) >= 180000)) {
+      next = "两端都已加入中继仍未连通时，请先核对设备 ID 与暂停状态，再在客户端执行一次「更多操作 → 重新连接所有设备」。待确认的原件会保留。";
     } else if (!connected && list.some(d => !d.paused) && $("pairDetail").hidden) {
       next = v.mode === "relay" ? "等待对端上线。加入中继后还需两端完成配对并保持运行，请核对设备 ID、外网访问以及服务端是否暂停了设备。" :
         "等待对端上线。请确认服务端已添加设备且未暂停，核对配对 ID、内网地址和端口。";

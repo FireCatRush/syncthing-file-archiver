@@ -262,7 +262,7 @@ func printStatus(v Snapshot) {
 		fmt.Println("提示 ", v.Error)
 	}
 	if v.Relay {
-		fmt.Println("中继服务已连接，以下为各设备的实际连接状态")
+		fmt.Println("本机已加入公共中继，以下为各设备的实际连接状态")
 	}
 	for _, d := range v.Devices {
 		label := "等待连接"
@@ -281,6 +281,8 @@ func printStatus(v Snapshot) {
 		}
 		if d.Error != "" {
 			fmt.Printf("  %s", d.Error)
+		} else if v.Mode == "relay" && v.Engine == "ready" && v.Error == "" && !d.Connected && !d.Paused {
+			fmt.Printf("  %s", v.waitingHint(d, time.Now()))
 		}
 		fmt.Println()
 	}

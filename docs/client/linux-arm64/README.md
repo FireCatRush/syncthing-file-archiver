@@ -21,6 +21,8 @@ cd sfa-client-linux-arm64
 
 只需预先配对可用 `./client setup`，不会启动传输。已有配对会沿用。试用后要切换到后台，先停止前台，再执行所选的 `./install.sh` 命令。无需修改 `.bashrc`，也不要另加重复启动脚本。
 
+跨网试传前先看 `./client status`。本机加入中继后，还要等「服务端」一行显示已连接，连接类型通常是 `relay-client` 或 `relay-server`。若两端都已加入中继，三分钟后仍未互联，先核对配对 ID、暂停状态与网络，再在客户端执行一次 `./client reconnect`。可用 `./client doctor` 查看不含设备 ID 的诊断。
+
 ## 数据放在哪里
 
 默认只发送 `sfa-client-linux-arm64/Drop/` 里的成品和子目录。`./client status` 的「目录」显示当前实际监听位置。
@@ -49,7 +51,7 @@ cd sfa-client-linux-arm64
 
 第二份样例应显示 `ACK → DELETED`。核对第二份原件已消失、两份独立归档都可读，先前已登记保留的第一份仍在。若只为试用，请执行 `./client cleanup off` 停止后续清理。
 
-Linux 清理需要文件属主权限、目录写权限和本地文件系统读租约支持。遇到 `RETRY`、`HOLD` 或原件状态需核对时先查日志，勿强删。本版沿用此前在 RK3588 上验证过的 Linux 5.10 OverlayFS 修复。此候选包仍需在实际固件和数据盘复验。
+Linux 清理需要文件属主权限、目录写权限和本地文件系统读租约支持。遇到 `RETRY`、`HOLD` 或原件状态需核对时先查日志，勿强删。RC.3 开发预览已在一台 RK3588S 的 Linux 5.10.160 OverlayFS 上完成中继传输、独立归档与收到回执后清理。固件、挂载和数据盘可能不同，部署时仍需用样例复验。
 
 ## 日常管理
 

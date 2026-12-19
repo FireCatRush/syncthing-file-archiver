@@ -18,6 +18,38 @@ const (
 	edgeID = "CCCCCCC-CCCCCC2-CCCCCCC-CCCCCC2-CCCCCCC-CCCCCC2-CCCCCCC-CCCCCA4"
 )
 
+func TestRelayHintUsesPeerStateWithoutExposingIdentity(t *testing.T) {
+	now := time.Now()
+	snap := Snapshot{Engine: "ready", Mode: "relay", Role: profile.Client}
+	peer := DeviceState{Device: profile.Device{ID: edgeID, Name: "private-name"}}
+	check := func(want string, reconnect bool) {
+		t.Helper()
+		hint := snap.waitingHint(peer, now)
+		if !strings.Contains(hint, want) || (want == "" && hint != "") ||
+			strings.Contains(hint, "reconnect") != reconnect ||
+			strings.Contains(hint, peer.ID) || strings.Contains(hint, peer.Name) {
+			t.Fatalf("unexpected hint: %q", hint)
+		}
+	}
+	check("等待本机加入", false)
+	snap.Relay = true
+	check("等待对端", false)
+	peer.OfflineSince = now.Add(-3*time.Minute + time.Second)
+	check("等待对端", false)
+	peer.OfflineSince = now.Add(-3 * time.Minute)
+	check("待确认的原件会保留", true)
+	snap.Role = profile.Server
+	check("「reconnect」", true)
+	peer.Paused = true
+	check("", false)
+	peer.Paused, peer.Connected, snap.Relay = false, true, false
+	check("", false)
+	peer.Connected, snap.Relay, snap.Error = false, true, "private-name"
+	check("配对和网络", false)
+	snap.Mode, snap.Error = "direct", ""
+	check("配对和网络", false)
+}
+
 func serverProfile(path string) profile.Profile {
 	return profile.Profile{Version: profile.BoundArchiveVersion, Self: rootID, Role: profile.Server, Mode: "relay", Archive: path, ArchiveBound: true}
 }
