@@ -107,17 +107,21 @@ class Instance {
   }
 }
 
+export function newReport() {
+  const base = join(root, 'build/ux-qa');
+  mkdirSync(base, {recursive: true});
+  const realBase = realpathSync(base);
+  assert.equal(realBase, join(realpathSync(root), 'build', 'ux-qa'), '测试目录指向仓库之外');
+  return mkdtempSync(join(realBase, 'report-'));
+}
+
 export class Lab {
   constructor(packages) {
     assert.equal(process.platform, 'win32', '适用于 Windows x64 运行包');
     this.packages = resolve(root, packages);
     this.manifest = json(join(this.packages, 'manifest.json'));
     assert(/^\d+\.\d+\.\d+(-rc\.\d+)?$/.test(this.manifest.version));
-    const base = join(root, 'build/ux-qa');
-    mkdirSync(base, {recursive: true});
-    const realBase = realpathSync(base);
-    assert.equal(realBase, join(realpathSync(root), 'build', 'ux-qa'), '测试目录指向仓库之外');
-    this.output = mkdtempSync(join(realBase, 'report-'));
+    this.output = newReport();
     this.work = mkdtempSync(join(this.output, 'sandbox-'));
     this.issues = [];
   }

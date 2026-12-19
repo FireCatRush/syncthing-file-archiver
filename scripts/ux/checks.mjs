@@ -77,6 +77,7 @@ export class Checks {
       .filter(([name]) => name.includes('-windows-amd64-')));
     const report = {
       status, version: manifest.version, commit: manifest.commit, packages, browser: browser?.version(),
+      simulation: this.lab.simulation,
       foreground, ...options, tasks: this.steps, views: this.views, issues
     };
     writeFileSync(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
