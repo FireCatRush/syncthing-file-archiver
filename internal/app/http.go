@@ -20,7 +20,9 @@ import (
 	"time"
 )
 
-//go:embed web/*
+// Keep the runtime bundle independent of ignored files in the web directory.
+//
+//go:embed web/index.html web/app.js web/app.css web/mark.svg
 var assets embed.FS
 
 const sessionPath = "state/session.json"

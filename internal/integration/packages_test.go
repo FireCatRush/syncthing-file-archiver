@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -112,6 +113,7 @@ func TestReleaseContents(t *testing.T) {
 	sums := string(read(t, filepath.Join(root, "SHA256SUMS")))
 	var manifest struct {
 		Version, Commit string
+		Syncthing       upstream.Manifest
 		Programs        map[string]string `json:"programSHA256"`
 		Desktop         map[string]string `json:"desktopSHA256"`
 		Packages        map[string]string `json:"packageSHA256"`
@@ -122,6 +124,9 @@ func TestReleaseContents(t *testing.T) {
 	}
 	if manifest.Version != archiver.Version || !strings.Contains(sums, bundle.Sum(raw)+"  manifest.json\n") {
 		t.Fatal("manifest mismatch")
+	}
+	if !reflect.DeepEqual(manifest.Syncthing, upstream.Locked) {
+		t.Fatal("manifest does not match the locked Syncthing release")
 	}
 	want, pinned := os.LookupEnv("SFA_EXPECT_COMMIT")
 	if pinned && want == "" {
@@ -225,6 +230,10 @@ func TestReleaseContents(t *testing.T) {
 			} else if !bytes.Contains(files[prefix+start].Data, []byte("\r\n")) {
 				t.Fatal("bad cmd line endings")
 			}
+			var license upstream.Manifest
+			if err := json.Unmarshal(files[prefix+"licenses/syncthing.json"].Data, &license); err != nil || !reflect.DeepEqual(license, upstream.Locked) {
+				t.Fatal("package does not contain the expected Syncthing source and platform checksums")
+			}
 			if bundle.Sum(files[prefix+"vendor/syncthing"+exe].Data) != upstream.Locked.Platforms[platform].BinarySHA256 {
 				t.Fatal("official program changed")
 			}
@@ -236,7 +245,30 @@ func TestReleaseContents(t *testing.T) {
 	if manifest.Commit != "dev" {
 		version := "syncthing-file-archiver-v" + archiver.Version
 		source := unpack(t, version+"-source.zip")
-		for _, path := range []string{"VERSION", "go.mod", "LICENSE", "cmd/client/main.go", "cmd/server/main.go", ".github/workflows/release.yml", "docs/releases/v" + archiver.Version + ".md", "docs/validation/v3/rc.3.md", "cmd/sfa-desktop/main_windows.go", "deploy/linux/install.sh", "docs/windows-background.md"} {
+		// A source archive can be tested outside of Git. Inside a checkout
+		// (always in release CI) also check the complete tree, including QA,
+		// dependencies, dotfiles and docs beyond the required entry points.
+		if want != "" {
+			tree, err := exec.Command("git", "ls-tree", "--full-tree", "-rz", "--name-only", manifest.Commit).Output()
+			if err != nil {
+				t.Fatal("cannot list the expected release commit", err)
+			}
+			names := strings.Split(strings.TrimSuffix(string(tree), "\x00"), "\x00")
+			if len(names) != len(source) {
+				t.Fatalf("source inventory has %d paths, commit has %d", len(source), len(names))
+			}
+			for _, path := range names {
+				if _, ok := source[version+"/"+path]; !ok {
+					t.Fatal("commit path missing from source", path)
+				}
+			}
+		}
+		for _, path := range []string{
+			"VERSION", "go.mod", "LICENSE", "cmd/client/main.go", "cmd/server/main.go", "cmd/sfa-desktop/main_windows.go",
+			".github/workflows/release.yml", "deploy/linux/install.sh", "docs/windows-background.md", "docs/resources.md",
+			"docs/releases/v" + archiver.Version + ".md", "docs/validation/v3/rc.3.md", "docs/validation/v3/performance.md",
+			"scripts/measure-idle.ps1", "scripts/measure-linux.sh", "scripts/ux/relay.mjs", "scripts/ux/package-lock.json",
+		} {
 			if len(source[version+"/"+path].Data) == 0 {
 				t.Fatal("missing source", path)
 			}
