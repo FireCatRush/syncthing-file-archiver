@@ -26,6 +26,18 @@ jobs:
       - name: Check and test portable packages over loopback
         shell: pwsh
         run: ./scripts/check.ps1 -Integration
+      - name: Exercise native services on disposable runners
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        shell: pwsh
+        env:
+          SFA_TEST_HOST_SERVICES: '1'
+        run: |
+          $env:SFA_RELEASE_DIR = (Resolve-Path -LiteralPath 'build/preview').Path
+          $hostTest = if ($IsWindows) { 'TestHostedWindowsService' } else { 'TestHostedLinuxService' }
+          go test -v -count=1 -trimpath -timeout 12m -run "^$hostTest$" ./internal/integration | Tee-Object -Variable serviceTest
+          if ($LASTEXITCODE -ne 0 -or !($serviceTest -match "^--- PASS: $hostTest ")) {
+            throw "Hosted service check failed or was skipped"
+          }
       - name: Check concurrent code
         if: runner.os == 'Linux'
         run: go test -race -count=1 ./internal/...
