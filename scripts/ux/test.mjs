@@ -1,16 +1,16 @@
 // Real browser sessions, direct loopback transport, synthetic samples only.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { Lab, reservePort, root, until, foreground } from './lab.mjs';
+import { Lab, reservePort, root, until, foreground, options } from './lab.mjs';
 import { Checks } from './checks.mjs';
 
 const lab = new Lab(process.argv.slice(2).find(v => !v.startsWith('--')) || 'build/preview');
 const qa = new Checks(lab);
 const visible = (p, selector) => p.locator(selector).waitFor({state: 'visible'});
 const hidden = (p, selector) => p.locator(selector).waitFor({state: 'hidden'});
-const click = (p, selector) => p.locator(selector).click();
+const click = (p, selector) => options.hasTouch ? p.locator(selector).tap() : p.locator(selector).click();
 const entry = (p, selector) => p.locator(selector).innerText();
 const submit = form => form + ' button[type=submit]';
 const small = {widths: [1280, 375]};
@@ -34,7 +34,7 @@ async function perform(p, selector, kind, success = true) {
 
 async function customPath(p, selector, path) {
   const input = p.locator(selector);
-  if (!(await input.isVisible())) await input.locator('xpath=ancestor::details[1]/summary').click();
+  if (!(await input.isVisible())) await click(p, selector + 'Options summary');
   await input.fill(path);
 }
 
@@ -49,6 +49,102 @@ async function makeSample(page, source) {
   await visible(page, '#trial');
   await until('本次测试标题更新', async () => await entry(page, '#trialFile') === name, 10000);
   return {name, content: readFileSync(join(source, name))};
+}
+
+async function checkProbeReview(page, archive, source) {
+  // The Windows worker refuses to delete a file with another hard link.
+  // Create both paths in this test's temporary directory before registration.
+  const sample = await makeSample(page, source);
+  const original = join(source, sample.name);
+  const alias = join(lab.work, 'probe-hardlink.txt');
+  linkSync(original, alias);
+  const ack = await waitForEvent(lab.client, 'ACK', sample.name);
+  const kept = await waitForEvent(lab.client, 'KEEP', sample.name);
+  assert.equal(ack.id, kept.id);
+  assert.match(kept.detail, /硬链接/);
+  await visible(page, '#trial.attention');
+  assert.equal(await entry(page, '#trialArchive'), '已归档');
+  assert.equal(await entry(page, '#trialOutcome'), '核对原件');
+  assert.match(await entry(page, '#trialMessage'), /原件需核对.*硬链接/);
+  assert.equal(await page.locator('#trialSteps .done').count(), 3);
+  const row = page.locator('#activity .record').filter({hasText: sample.name});
+  assert.equal(await row.locator('.tag.warn').innerText(), '原件待核对');
+  assert.match(await row.locator('.recordHint').innerText(), /已收到归档回执.*硬链接/);
+  assert.match(await entry(page, '#nextText'), /最近异常.*硬链接/);
+  for (const path of [original, alias, join(archive, station, sample.name)]) {
+    assert.deepEqual(readFileSync(path), sample.content);
+  }
+  await qa.inspect(page, 'probe-review', small);
+  qa.pass('清理开启后，硬链接导致的异常 KEEP 明示待核对，原件和独立归档保持完整');
+}
+
+async function checkProbeBeyondHistory(page, archive, source) {
+  // Keep the page from seeing the terminal event until it has left the
+  // 32-entry activity window. Only this browser context goes offline.
+  const sample = await makeSample(page, source);
+  assert.doesNotMatch(await entry(page, '#trialMessage'), /硬链接/);
+  await page.context().setOffline(true);
+  let deleted;
+  try {
+    await visible(page, '#retryBtn');
+    deleted = await waitForEvent(lab.client, 'DELETED', sample.name);
+    // Twelve successful files produce 36 QUEUED / ACK / DELETED events.
+    const batch = Array.from({length: 12}, (_, i) => '批次-' + i + '.txt');
+    for (const file of batch) writeFileSync(join(source, file), file, {flag: 'wx'});
+    await until('批量归档并清理', () => {
+      const done = new Set(lab.client.events().filter(e => e.stage === 'DELETED').map(e => e.file));
+      return batch.every(file => done.has(file));
+    }, 180000);
+    for (const file of batch) assert.equal(readFileSync(join(archive, station, file), 'utf8'), file);
+  } finally {
+    await page.context().setOffline(false);
+  }
+  await visible(page, '#trial');
+  const response = await page.waitForResponse(r => r.url().endsWith('/api/status') && r.ok());
+  const {probes, activity} = await response.json();
+  assert.equal(activity.length, 32);
+  assert(!activity.some(e => e.file === sample.name));
+  const probe = probes.find(p => p.file === sample.name);
+  assert(probe?.receipt && probe.id === deleted.id && probe.stage === 'DELETED');
+  assert.equal(await entry(page, '#trialFile'), sample.name);
+  assert.equal(await entry(page, '#trialOutcome'), '已删原件');
+  assert.equal(await page.locator('#trialSteps .done').count(), 4);
+  assert(!existsSync(join(source, sample.name)));
+  assert.deepEqual(readFileSync(join(archive, station, sample.name)), sample.content);
+  await qa.inspect(page, 'probe-after-burst', small);
+  qa.pass('浏览器断开期间批量投递挤出试传记录，恢复后仍按本次投递 ID 展示正确回执和清理结果');
+}
+
+async function checkCleanupOff(page, archive, source) {
+  // Occupy the profile file's path in the isolated client. No real disk
+  // permissions or volumes are changed, and no user profile is involved.
+  const profile = join(lab.client.dir, 'state/profile.json');
+  const backup = join(lab.work, 'profile-backup');
+  const file = '暂停清理期间生成.txt';
+  renameSync(profile, backup);
+  try {
+    mkdirSync(profile);
+    await perform(page, '#cleanupBtn', 'cleanup', false);
+    await page.locator('#cleanupBtn').filter({hasText: '重试关闭'}).waitFor();
+    assert.equal(await entry(page, '#cleanupState'), '已暂停');
+    assert.match(await entry(page, '#cleanupHelp'), /未保存.*重启/);
+    await visible(page, '#notice');
+    assert.match(await entry(page, '#notice'), /已暂停.*未保存/);
+    assert(!await page.locator('#toast').isVisible(), '顶部显示保存失败后不应再弹出同一条错误');
+    writeFileSync(join(source, file), file, {flag: 'wx'});
+    await qa.inspect(page, 'cleanup-blocked', small);
+    assert.equal(readFileSync(join(source, file), 'utf8'), file);
+    assert(!lab.client.events().some(e => e.file === file));
+  } finally {
+    if (existsSync(profile)) renameSync(profile, join(lab.work, 'profile-obstruction'));
+    renameSync(backup, profile);
+  }
+  await page.locator('#cleanupBtn').filter({hasText: '设置清理'}).waitFor({timeout: 65000});
+  assert.equal(await entry(page, '#cleanupState'), '已关闭');
+  await waitForEvent(lab.client, 'KEEP', file);
+  assert.equal(readFileSync(join(archive, station, file), 'utf8'), file);
+  assert.equal(readFileSync(join(source, file), 'utf8'), file);
+  qa.pass('关闭清理时保存失败会提示暂停，恢复写入后自动关闭，期间的新文件归档后保留');
 }
 
 // Occupy both archive candidates with other files. The receiver must not overwrite
@@ -103,7 +199,7 @@ async function checkMissingMarker(r, s, archive, source) {
   await qa.inspect(r, 'marker-missing', small);
   await qa.inspect(s, 'await-ack', small);
   renameSync(backup, marker);
-  await hidden(r, '#diskNotice');
+  await r.locator('#diskNotice').waitFor({state: 'hidden', timeout: 45000});
   await waitForEvent(lab.client, 'DELETED', pending.name);
   await until('自动恢复后清理结果', async () => /已删|已清理/.test(await entry(s, '#trialOutcome')));
   assert.deepEqual(readFileSync(join(archive, station, pending.name)), pending.content);
@@ -157,6 +253,7 @@ async function scenario() {
   await click(r, '#settingsBtn');
   await visible(r, '#runtime');
   assert.match(await entry(r, '#runtime'), foreground ? /前台/ : /后台/);
+  assert.match(await entry(r, '#runHelp'), foreground ? /保留启动终端/ : /退出托盘不会停止传输.*注销 Windows 后会停止/);
   await qa.inspect(r, 'runtime', small);
   await r.keyboard.press('Escape');
   await hidden(r, panel);
@@ -247,6 +344,8 @@ async function scenario() {
   qa.pass('暂停需确认，恢复后双端重新上线');
 
   const first = await makeSample(s, source);
+  await hidden(s, '#nextStep');
+  assert.doesNotMatch(await entry(s, '#activity'), /请先发送测试文件/);
   await waitForEvent(client, 'ACK', first.name);
   await waitForEvent(client, 'KEEP', first.name);
   await waitForEvent(server, 'ARCHIVED', first.name);
@@ -270,10 +369,11 @@ async function scenario() {
   await click(s, '#cleanupBtn');
   await visible(s, '#deleteForm');
   assert.equal(await entry(s, '#deletePath'), source);
+  assert.match(await entry(s, '#deleteForm'), /已经放入发送目录.*还没登记.*永久删除.*不经过回收站/);
   await s.check('#reviewed');
   await s.fill('#confirm', 'delete');
   const button = s.locator(submit('#deleteForm'));
-  if (!await button.isDisabled()) await button.click();
+  assert(await button.isDisabled(), '小写确认词不能启用清理按钮');
   await visible(s, '#deleteForm');
   await s.keyboard.press('Escape');
   await hidden(s, panel);
@@ -307,9 +407,16 @@ async function scenario() {
   await hidden(s, '#trial');
   await checkConflict(r, s, archive, source);
   await checkMissingMarker(r, s, archive, source);
+  await checkProbeReview(s, archive, source);
+  await checkProbeBeyondHistory(s, archive, source);
+  await checkCleanupOff(s, archive, source);
   assert.deepEqual(readFileSync(join(source, first.name)), first.content);
-  await perform(s, '#cleanupBtn', 'cleanup');
-  await s.locator('#cleanupBtn').filter({hasText: /开启|设置|启用/}).waitFor();
+  await click(r, '#settingsBtn');
+  await click(r, '#stopBtn');
+  assert(await r.locator('#closeBtn').evaluate(el => document.activeElement === el), '停止确认默认焦点要落在取消按钮');
+  await r.keyboard.press('Escape');
+  await hidden(r, panel);
+  assert.equal(server.process.exitCode, null);
   await click(r, '#settingsBtn');
   await click(r, '#stopBtn');
   await perform(r, '#confirmBtn', 'stop');

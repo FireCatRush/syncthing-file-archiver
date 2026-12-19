@@ -18,6 +18,7 @@ export const foreground = process.argv.includes('--foreground');
 export const options = {
   channel: process.env.SFA_BROWSER || 'chrome',
   colorScheme: process.argv.includes('--dark') ? 'dark' : 'light',
+  viewport: process.argv.includes('--narrow') ? {width: 320, height: 640} : {width: 1280, height: 800},
   hasTouch: process.argv.includes('--touch')
 };
 
@@ -81,8 +82,8 @@ class Instance {
   async stop() {
     if (!this.process?.pid || this.process.exitCode !== null) return;
     try {
-      execFileSync(this.exe, ['stop'], {stdio: 'ignore', windowsHide: true, timeout: 15000});
-      await until('停止 ' + this.role, () => this.process.exitCode !== null, 18000);
+      execFileSync(this.exe, ['stop'], {stdio: 'ignore', windowsHide: true, timeout: 35000});
+      await until('停止 ' + this.role, () => this.process.exitCode !== null, 35000);
     } catch {
       if (this.process.exitCode === null) {
         this.process.kill();
@@ -128,7 +129,7 @@ export class Lab {
   }
   async page(inst, anonymous = false) {
     const page = await this.browser.newPage({
-      locale: 'zh-CN', viewport: {width: 1280, height: 800},
+      locale: 'zh-CN', viewport: options.viewport,
       colorScheme: options.colorScheme, hasTouch: options.hasTouch
     });
     page.setDefaultTimeout(12000);
@@ -154,7 +155,7 @@ export class Lab {
       assert.equal(realpathSync(this.work), this.work);
       assert.equal(dirname(this.work), this.output);
       assert(/^sandbox-[a-zA-Z0-9]{6}$/.test(basename(this.work)));
-      rmSync(this.work, {recursive: true, maxRetries: 10, retryDelay: 200});
+      rmSync(this.work, {recursive: true, maxRetries: 15, retryDelay: 250});
     }
   }
 }

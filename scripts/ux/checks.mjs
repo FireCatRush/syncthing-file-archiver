@@ -24,6 +24,15 @@ export class Checks {
         const issues = [];
         const maxWidth = document.documentElement.clientWidth;
         if (document.documentElement.scrollWidth > maxWidth + 1) issues.push('页面横向溢出');
+        // A single trailing Chinese character can wrap without causing overflow.
+        const hint = document.getElementById('runtimeHint');
+        if (hint?.offsetWidth && hint.textContent.endsWith('自启')) {
+          const last = hint.lastChild;
+          const range = document.createRange();
+          range.setStart(last, last.length - 2);
+          range.setEnd(last, last.length);
+          if (range.getClientRects().length > 1) issues.push('页脚自启提示末字单独换行');
+        }
         for (const el of document.querySelectorAll('button, input, textarea, select, h1, h2, summary, code, dialog, [role="alert"]')) {
           const box = el.getBoundingClientRect();
           if (!box.width || !box.height) continue;
