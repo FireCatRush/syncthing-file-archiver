@@ -36,6 +36,31 @@ func makeDir(t *testing.T, path string) string {
 	return p
 }
 
+func TestDefaultDirectoriesReachOwnInstallation(t *testing.T) {
+	t.Chdir(t.TempDir())
+	p := serverProfile("")
+	if err := prepare(p, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepare(p, false); err != nil {
+		t.Fatal(err)
+	}
+	drop, err := profile.SourceDir("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := clientProfile(drop)
+	if err = prepare(c, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = prepare(c, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSeparateDataRoots(t *testing.T) {
 	t.Chdir(t.TempDir())
 	shared := makeDir(t, t.TempDir())

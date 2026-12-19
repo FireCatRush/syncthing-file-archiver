@@ -229,11 +229,7 @@ func contains(parent, child string) bool {
 // Empty input is the managed Drop. Custom sources must be dedicated,
 // existing folders outside the installation.
 func SourceDir(input string) (string, error) {
-	base, err := filepath.Abs(".")
-	if err != nil {
-		return "", err
-	}
-	base, err = filepath.EvalSymlinks(base)
+	base, err := installationRoot()
 	if err != nil {
 		return "", err
 	}

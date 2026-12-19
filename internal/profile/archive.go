@@ -8,6 +8,14 @@ import (
 	"strings"
 )
 
+func installationRoot() (string, error) {
+	base, err := filepath.Abs(".")
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(base)
+}
+
 func (p Profile) ArchiveRoot() string {
 	if p.Archive != "" {
 		return p.Archive
@@ -25,11 +33,7 @@ func ArchiveDir(input string) (string, error) {
 	if !filepath.IsAbs(input) {
 		return "", errors.New("请填写归档目录的完整绝对路径，留空可使用默认 Archive")
 	}
-	base, err := filepath.Abs(".")
-	if err != nil {
-		return "", err
-	}
-	base, err = filepath.EvalSymlinks(base)
+	base, err := installationRoot()
 	if err != nil {
 		return "", err
 	}

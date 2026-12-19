@@ -102,6 +102,10 @@ func (a *App) handler(s session) http.Handler {
 			return
 		}
 		if cmd.Kind == "stop" {
+			if a.Snapshot().Runtime == "service" {
+				reply(w, http.StatusForbidden, message("由 Windows 服务管理器托管，请通过服务管理器或 service stop 停止"))
+				return
+			}
 			reply(w, 200, message("已请求安全停止"))
 			a.cancel()
 			return

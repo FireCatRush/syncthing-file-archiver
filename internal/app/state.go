@@ -200,7 +200,11 @@ func (a *App) readHistory(path string) {
 	}
 }
 func printStatus(v Snapshot) {
-	fmt.Printf("SFA %s · %s · %s\n设备 ID  %s\n目录  %s\n", v.Version, v.Role, v.Mode, v.ID, v.Path)
+	mode := v.Mode
+	if mode == "" {
+		mode = "待配对"
+	}
+	fmt.Printf("SFA %s · %s · %s\n设备 ID  %s\n目录  %s\n", v.Version, v.Role, mode, v.ID, v.Path)
 	if v.Invite != "" {
 		fmt.Println("发给客户端 ", v.Invite)
 	}

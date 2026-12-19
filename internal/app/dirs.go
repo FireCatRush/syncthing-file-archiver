@@ -30,18 +30,18 @@ func hasMarker(path string) (bool, error) {
 // submitted forever, and a nested application could expose private state.
 func checkSeparation(p profile.Profile, initial bool) error {
 	root := folderFor(p)
-	base, err := filepath.Abs(".")
-	if err != nil {
-		return err
-	}
-	base, err = filepath.EvalSymlinks(base)
+	base, err := os.Stat(".")
 	if err != nil {
 		return err
 	}
 	for dir := root; ; dir = filepath.Dir(dir) {
-		if dir == base {
-			break
-		} // the managed default Drop or Archive
+		// On Windows TEMP commonly contains an 8.3 alias (RUNNER~1).
+		// The canonical spelling may differ from the launch directory.
+		if dir != root {
+			if st, e := os.Stat(dir); e == nil && os.SameFile(base, st) {
+				break
+			}
+		}
 		var markers []string
 		if dir != root || p.Role != profile.Client {
 			markers = append(markers, ".stignore", ".stfolder")

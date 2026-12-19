@@ -64,13 +64,16 @@ func prepare(p profile.Profile, initial bool) error {
 	if err := directory("state/channels"); err != nil {
 		return err
 	}
-	base, err := filepath.Abs(".")
-	if err != nil {
-		return err
-	}
-	if initial && ((p.Role == profile.Server && p.Archive == "") || (p.Role == profile.Client && p.Source == filepath.Join(base, "Drop"))) {
-		if err := directory(folderFor(p)); err != nil {
-			return err
+	if initial {
+		managed := p.Role == profile.Server && p.Archive == ""
+		if p.Role == profile.Client {
+			def, err := profile.SourceDir("")
+			managed = err == nil && p.Source == def
+		}
+		if managed {
+			if err := directory(folderFor(p)); err != nil {
+				return err
+			}
 		}
 	}
 	if err := checkSeparation(p, initial); err != nil {
