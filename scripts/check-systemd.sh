@@ -92,7 +92,21 @@ until_state "$cli/client" '"runtime":"systemd"'
 until_state "$cli/client" "\"pid\":$(unit_pid),"
 until_state "$cli/client" '"connected":true'
 echo "Initial pairing and loopback connection passed."
+if command -v pgrep >/dev/null && [[ -r /proc/self/smaps_rollup ]]; then
+  owner=$(unit_pid)
+  bash "$repo/scripts/measure-linux.sh" --observe "$cli" 10 > "$lab/observed.txt"
+  [[ "$(unit_pid)" == "$owner" && $(wc -l < "$lab/observed.txt") == 3 ]]
+  for name in client syncthing combined; do
+    grep -Eq "^observed $name seconds=[0-9.]+ samples=2 cpuCorePct=[0-9.]+ rssMeanMiB=" "$lab/observed.txt"
+  done
+  if grep -F -e "$client_id" -e "$server_id" -e "$cli" "$lab/observed.txt"; then exit 1; fi
+  echo "Observer reported both processes without identity or path; service stayed up."
+fi
 systemctl --user stop "$unit"
+if bash "$repo/scripts/measure-linux.sh" --observe "$cli" 10 >/dev/null 2>&1; then
+  echo "Observer unexpectedly reported a stopped client."
+  exit 1
+fi
 sleep 1
 run_service
 until_state "$cli/client" '"connected":true'

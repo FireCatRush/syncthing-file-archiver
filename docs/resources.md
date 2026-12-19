@@ -28,6 +28,16 @@ SFA 使用 Syncthing 的[文件监听](https://docs.syncthing.net/users/syncing.
 
 [这些设置](https://docs.syncthing.net/users/tuning.html)约束在途工作量。它们不预先占满对应内存，也不代表整个应用的内存上限。文件数、索引、收发队列、缓存和文件系统都影响实际占用。SFA 启动时会重建所管理的 Syncthing 配置，不要依赖手改 `config.xml` 长期调参。
 
+## Linux 只读采样
+
+管理员需要测现场开销时，可从同版本源码包另取 `scripts/measure-linux.sh`，与运行程序分开放置。使用启动客户端的普通账号，在源码根目录执行以下命令，将示例目录改为实际解压路径。x64 和 ARM64 均可。需要 Bash、procps、GNU coreutils、awk，以及读取自己两个进程的 `/proc` 和 `smaps_rollup` 的权限。
+
+```bash
+bash scripts/measure-linux.sh --observe "$HOME/sfa-client-linux-arm64" 200
+```
+
+`--observe` 不启动或停止程序，也不读投递日志。约 200 秒后分别列出客户端、Syncthing 和合计用量。`cpuCorePct` 以一个逻辑核为 100%，`rssMeanMiB` 为平均常驻内存。可分别在空闲时和投递代表性文件时运行一次。出现进程重启时，等服务稳定后重测。
+
 ## Linux 可选限额
 
 已有回传影响采集时，先用一份普通大小的样例观察。以下操作仅适用于使用默认 **系统服务**、启用 cgroup v2 并提供 `cpu` 与 `memory` 控制器的 Linux。用户服务、前台运行或没有对应控制器的固件请跳过。不要直接照搬到正式采集任务中。
